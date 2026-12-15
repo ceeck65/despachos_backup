@@ -25,6 +25,11 @@ export function createApp(): express.Express {
   );
   app.use(express.json({ limit: '2mb' }));
 
+  // Raíz pública: evita errores al abrir la URL base en el navegador.
+  app.get('/', (_req, res) => {
+    res.json({ ok: true, service: 'despachos-backup', health: '/api/health' });
+  });
+
   // Único endpoint sin autenticación.
   app.use('/api', healthRouter);
 
