@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+
+// Requiere un PostgreSQL de pruebas: TEST_DATABASE_URL=postgres://...
+const dbUrl = process.env.TEST_DATABASE_URL;
+const TOKEN = 'token-de-prueba';
+const storageDir = mkdtempSync(join(tmpdir(), 'despachos-test-'));
+
+process.env.API_TOKEN = TOKEN;
+process.env.DATABASE_URL = dbUrl || '';
+process.env.STORAGE_DRIVER = 'local';
+process.env.LOCAL_STORAGE_DIR = storageDir;
+process.env.PUBLIC_BASE_URL = 'http://test.local';
+
+// JPEG mínimo válido (1x1).
+const JPEG = Buffer.from(
+  '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
+  'base64',
+);
+
+describe('API de respaldo', { skip: !dbUrl }, () => {
+  let base = '';
+  let close: () => Promise<void>;
+
+  const headers = { Authorization: `Bearer ${TOKEN}` };
+  const envio = (over: Record<string, unknown> = {}) => ({
+    id: 'e1',
+    negocio: 'Bazares Maxi Nuñez (juguetería)',
+    agencia: 'MRW',
+    tracking: '130311901001277',
+    destinatario: 'Ana Perez',
+    cedula: 'V-1234567',
+    telefono: '584121111111',
+    fecha_despacho: '09/12/2026 16:22',
+    fecha_despacho_dt: '2026-12-09T20:22:00.000Z',
+    archivado: false,
+    enviado_cliente: true,
+    enviado_copias: false,
+    ...over,
+  });
+  const syncEnvio = (data: unknown, foto = false) => {
+    const fd = new FormData();
+    fd.set('data', JSON.stringify(data));
+    if (foto) fd.set('foto', new Blob([JPEG], { type: 'image/jpeg' }), 'g.jpg');
+    return fetch(`${base}/api/envios/sync`, { method: 'POST', headers, body: fd });
+  };
+
+  before(async () => {
+    const { getPool, closePool } = await import('../src/db');
+    await getPool().query(readFileSync(join(__dirname, '..', 'schema.sql'), 'utf8'));
+    await getPool().query('TRUNCATE envios, incidentes, configuracion');
+    const { createApp } = await import('../src/app');
+    const server = createApp().listen(0);
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    close = async () => {
+      await new Promise((r) => server.close(r));
+      await closePool();
+    };
+  });
+
+  after(async () => {
+    await close?.();
+    rmSync(storageDir, { recursive: true, force: true });
+  });
+
+  it('health no exige token; el resto sí', async () => {
+    assert.equal((await fetch(`${base}/api/health`)).status, 200);
+    assert.equal((await fetch(`${base}/api/envios`)).status, 401);
+    assert.equal((await fetch(`${base}/api/envios`, { headers: { Authorization: 'Bearer malo' } })).status, 401);
+    assert.equal((await fetch(`${base}/api/envios`, { headers })).status, 200);
+  });
+
+  it('sync de envío con foto y descarga controlada', async () => {
+    const r = await syncEnvio(envio(), true);
+    assert.equal(r.status, 200);
+    const j = (await r.json()) as { envio: { foto_url: string; tracking: string } };
+    assert.match(j.envio.foto_url, /^http:\/\/test\.local\/api\/files\/envios\/e1\/\d+\.jpg$/);
+    const f = await fetch(j.envio.foto_url.replace('http://test.local', base), { headers });
+    assert.equal(f.status, 200);
+    assert.equal(f.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await f.arrayBuffer()), JPEG);
+    // sin token no se sirve la foto
+    assert.equal((await fetch(j.envio.foto_url.replace('http://test.local', base))).status, 401);
+  });
+
+  it('mismo id: upsert y conserva la foto si no se reenvía', async () => {
+    const r = await syncEnvio(envio({ destinatario: 'Ana Perez Gomez', archivado: true }));
+    assert.equal(r.status, 200);
+    const j = (await r.json()) as { envio: { destinatario: string; archivado: boolean; foto_url: string } };
+    assert.equal(j.envio.destinatario, 'Ana Perez Gomez');
+    assert.equal(j.envio.archivado, true);
+    assert.ok(j.envio.foto_url);
+  });
+
+  it('otro id con misma agencia+tracking (sin importar mayúsculas/espacios): 409 con el existente', async () => {
+    const r = await syncEnvio(envio({ id: 'e2', agencia: ' mrw ', tracking: '1303 1190 1001277', cedula: 'V-9999999' }));
+    assert.equal(r.status, 409);
+    const j = (await r.json()) as { error: string; existente: { id: string; destinatario: string } };
+    assert.equal(j.error, 'tracking_duplicado');
+    assert.equal(j.existente.id, 'e1');
+    assert.equal(j.existente.destinatario, 'Ana Perez Gomez');
+  });
+
+  it('misma cédula con otro tracking, o mismo tracking en otra agencia: permitido', async () => {
+    assert.equal((await syncEnvio(envio({ id: 'e3', tracking: '130311901009999' }))).status, 200);
+    assert.equal((await syncEnvio(envio({ id: 'e4', agencia: 'ZOOM' }))).status, 200);
+  });
+
+  it('valida campos obligatorios', async () => {
+    assert.equal((await syncEnvio(envio({ tracking: '  ' }))).status, 400);
+    assert.equal((await syncEnvio(envio({ agencia: '' }))).status, 400);
+    assert.equal((await syncEnvio(envio({ fecha_despacho_dt: 'no-es-fecha' }))).status, 400);
+    const r = await fetch(`${base}/api/envios/sync`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: '{malo',
+    });
+    assert.equal(r.status, 400);
+  });
+
+  it('listado: búsqueda, agencia, estado, fechas, orden y paginación', async () => {
+    await syncEnvio(envio({ id: 'e5', agencia: 'LAE', tracking: '80001010000471', destinatario: 'Luis Gomez', cedula: 'V-7654321', telefono: '584249133387', fecha_despacho_dt: '2026-12-01T10:00:00.000Z', archivado: true }));
+    const get = async (qs: string) =>
+      (await (await fetch(`${base}/api/envios?${qs}`, { headers })).json()) as { total: number; items: { id: string }[] };
+
+    assert.equal((await get('')).total, 4); // e2 fue rechazado por duplicado
+    assert.deepEqual((await get('q=gomez')).items.map((i) => i.id).sort(), ['e1', 'e5']);
+    assert.deepEqual((await get('q=80001010')).items.map((i) => i.id), ['e5']);
+    assert.deepEqual((await get('q=584249133387')).items.map((i) => i.id), ['e5']);
+    assert.deepEqual((await get('agencia=lae')).items.map((i) => i.id), ['e5']);
+    assert.deepEqual((await get('estado=archivados')).items.map((i) => i.id).sort(), ['e1', 'e5']);
+    assert.equal((await get('estado=activos')).total, 2);
+    assert.deepEqual((await get('desde=2026-12-09&hasta=2026-12-09')).items.map((i) => i.id).sort(), ['e1', 'e3', 'e4']);
+    assert.deepEqual((await get('hasta=2026-12-01')).items.map((i) => i.id), ['e5']);
+    const asc = await get('orden=asc&limit=2&offset=0');
+    assert.equal(asc.items[0]?.id, 'e5');
+    assert.equal(asc.items.length, 2);
+    assert.equal(asc.total, 4);
+    assert.equal((await get('limit=2&offset=3')).items.length, 1);
+    assert.equal((await fetch(`${base}/api/envios?estado=raro`, { headers })).status, 400);
+    // % y _ se buscan literalmente
+    assert.equal((await get('q=%25')).total, 0);
+  });
+
+  it('incidentes: varias fotos, upsert que conserva fotos y reemplazo', async () => {
+    const data = { id: 'i1', negocio: 'Mi negocio', cliente: 'Luis Gomez', cedula: 'V-1', telefono: '584121234567', agencia: 'MRW', ciudad: 'Cúa', motivo: 'Oficina bloqueada', monto: '10 USD', mensaje: 'Hola' };
+    const fd = new FormData();
+    fd.set('data', JSON.stringify(data));
+    fd.append('fotos', new Blob([JPEG], { type: 'image/jpeg' }), 'a.jpg');
+    fd.append('fotos', new Blob([JPEG], { type: 'image/jpeg' }), 'b.jpg');
+    const r = await fetch(`${base}/api/incidentes/sync`, { method: 'POST', headers, body: fd });
+    assert.equal(r.status, 200);
+    const j = (await r.json()) as { fotos_urls: string[] };
+    assert.equal(j.fotos_urls.length, 2);
+
+    const fd2 = new FormData();
+    fd2.set('data', JSON.stringify({ ...data, monto: '12 USD' }));
+    const r2 = await fetch(`${base}/api/incidentes/sync`, { method: 'POST', headers, body: fd2 });
+    const j2 = (await r2.json()) as { incidente: { monto: string }; fotos_urls: string[] };
+    assert.equal(j2.incidente.monto, '12 USD');
+    assert.deepEqual(j2.fotos_urls, j.fotos_urls);
+
+    const fd3 = new FormData();
+    fd3.set('data', JSON.stringify(data));
+    fd3.append('fotos', new Blob([JPEG], { type: 'image/jpeg' }), 'c.jpg');
+    const j3 = (await (await fetch(`${base}/api/incidentes/sync`, { method: 'POST', headers, body: fd3 })).json()) as { fotos_urls: string[] };
+    assert.equal(j3.fotos_urls.length, 1);
+    // la foto reemplazada ya no existe
+    const vieja = j.fotos_urls[0]!.replace('http://test.local', base);
+    assert.equal((await fetch(vieja, { headers })).status, 404);
+
+    const lista = (await (await fetch(`${base}/api/incidentes`, { headers })).json()) as { total: number };
+    assert.equal(lista.total, 1);
+
+    const noImg = new FormData();
+    noImg.set('data', JSON.stringify(data));
+    noImg.append('fotos', new Blob(['x'], { type: 'text/plain' }), 'x.txt');
+    assert.equal((await fetch(`${base}/api/incidentes/sync`, { method: 'POST', headers, body: noImg })).status, 400);
+  });
+
+  it('configuración: GET vacío, PUT y GET', async () => {
+    const vacio = (await (await fetch(`${base}/api/config`, { headers })).json()) as { negocio: string | null; contactos_copia: unknown[] };
+    assert.equal(vacio.negocio, null);
+    assert.deepEqual(vacio.contactos_copia, []);
+    const body = { negocio: 'Mi Tienda', plantilla_despacho: 'Hola {destinatario}', plantilla_incidente: 'Inc {cliente}', datos_pago: 'Banco X', contactos_copia: [{ rol: 'Jefe', nombre: 'Pedro', telefono: '584121111111' }] };
+    const put = await fetch(`${base}/api/config/sync`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(put.status, 200);
+    const got = (await (await fetch(`${base}/api/config`, { headers })).json()) as typeof body;
+    assert.equal(got.negocio, 'Mi Tienda');
+    assert.equal(got.datos_pago, 'Banco X');
+    assert.deepEqual(got.contactos_copia, body.contactos_copia);
+    const mala = await fetch(`${base}/api/config/sync`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ contactos_copia: 'no' }) });
+    assert.equal(mala.status, 400);
+  });
+
+  it('files: rechaza claves con ..', async () => {
+    assert.equal((await fetch(`${base}/api/files/envios/..%2F..%2Fetc/passwd`, { headers })).status, 400);
+    assert.equal((await fetch(`${base}/api/files/otra/cosa.jpg`, { headers })).status, 400);
+  });
+});
