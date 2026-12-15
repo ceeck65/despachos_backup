@@ -70,6 +70,7 @@ npm start                   # escucha en PORT (3000 por defecto)
 Las fotos se guardan en el bucket **público** `envios-bazares` como `envios/<agencia>/<tracking>-<timestamp>.jpg` e `incidentes/<id>/<n>-<timestamp>.jpg`. La API guarda y devuelve la **URL pública directa** (`S3_PUBLIC_BASE_URL`, o `<S3_ENDPOINT>/envios-bazares/<key>` si está vacía), así que leer imágenes no pasa por Vercel. `GET /api/files/*` (con token) queda como respaldo.
 
 ### 1. Aplicar el esquema en Neon
+El backend aplica `schema.sql` solo en la primera consulta (idempotente, con lock); se desactiva con `AUTO_MIGRATE=false`. También puedes hacerlo a mano:
 ```bash
 cd /home/ceeck65/Projects/html/despachos_backup
 npm ci
