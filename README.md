@@ -9,13 +9,13 @@ Todos exigen `Authorization: Bearer <API_TOKEN>` excepto `GET /api/health`.
 
 | Método y ruta | Descripción |
 | --- | --- |
-| `GET /api/health` | Estado del servicio (sin token). |
+| `GET /api/health` | Estado del servicio (sin token). Con `?db=1` comprueba Postgres (`503` si falla). |
 | `POST /api/envios/sync` | `multipart/form-data`: `data` (JSON) + `foto` (opcional). También acepta JSON puro. Mismo `id` → upsert. Otro `id` con la misma `(agencia, tracking)` → `409` con el registro existente. |
 | `GET /api/envios` | Filtros: `q`, `agencia`, `estado` (`activos`\|`archivados`\|`todos`), `desde`, `hasta`, `orden` (`asc`\|`desc`), `limit` (máx. 200), `offset`. Responde `{ total, limit, offset, items }`. |
 | `POST /api/incidentes/sync` | `multipart/form-data`: `data` (JSON) + `fotos` (0 a 10). Con fotos nuevas reemplaza las anteriores. Devuelve `fotos_urls`. |
 | `GET /api/incidentes` | Lista paginada (`limit`, `offset`). |
 | `GET /api/config` · `PUT /api/config` (alias `PUT /api/config/sync`) | Negocio, plantillas, datos de pago y contactos de copia. |
-| `GET /api/files/<key>` | Sirve una foto (con token). |
+| `GET /api/files/<key>` | Respaldo: sirve una foto con token (lo normal es usar la URL pública). |
 
 **Unicidad:** `(agencia, tracking)` es único *sin distinguir mayúsculas ni espacios* (`UNIQUE (agencia, tracking)` más un índice sobre `lower(agencia)` y el tracking sin espacios). La cédula **no** interviene.
 
@@ -65,40 +65,42 @@ npm start                   # escucha en PORT (3000 por defecto)
 - Ponlo detrás de HTTPS (Nginx/Caddy) y fija `PUBLIC_BASE_URL=https://tu-dominio`.
 - Con `systemd` o `pm2` (`pm2 start dist/src/server.js --name despachos-backup`) se mantiene en ejecución.
 
-## Despliegue en Vercel (Neon Postgres + Neon Object Storage)
+## Despliegue en Vercel (Neon Postgres + bucket público `envios-bazares`)
 
-En Vercel el disco es efímero: la base va en **Neon Postgres** y las fotos en **Neon Object Storage (S3)**. Con `VERCEL` activo el servidor rechaza `STORAGE_DRIVER=local`.
+Las fotos se guardan en el bucket **público** `envios-bazares` como `envios/<agencia>/<tracking>-<timestamp>.jpg` e `incidentes/<id>/<n>-<timestamp>.jpg`. La API guarda y devuelve la **URL pública directa** (`S3_PUBLIC_BASE_URL`, o `<S3_ENDPOINT>/envios-bazares/<key>` si está vacía), así que leer imágenes no pasa por Vercel. `GET /api/files/*` (con token) queda como respaldo.
 
-1. **Base de datos.** En Neon crea el proyecto y copia la cadena de conexión (`...?sslmode=require`; en Vercel conviene la "pooled"). Aplica el esquema una vez desde tu equipo:
-   ```bash
-   DATABASE_URL='postgres://...?sslmode=require' npm run migrate
-   ```
-2. **Bucket.** En Neon Object Storage crea un bucket y unas credenciales de acceso. Anota endpoint, bucket, access key y secret.
-3. **Importa el repositorio** en Vercel (o `npx vercel`). `vercel.json` reenvía `/api/*` a `api/index.ts`.
-4. **Variables** (Settings → Environment Variables, entorno *Production*):
+### 1. Aplicar el esquema en Neon
+```bash
+cd /home/ceeck65/Projects/html/despachos_backup
+npm ci
+cp .env.example .env     # completa DATABASE_URL, S3_*, API_TOKEN
+npm run migrate          # aplica schema.sql (idempotente): envios, incidentes, configuracion + índice único
+```
+Alternativa sin Node: `psql "$DATABASE_URL" -f schema.sql`.
 
-   | Variable | Valor |
-   | --- | --- |
-   | `API_TOKEN` | token largo aleatorio (`openssl rand -hex 32`) |
-   | `DATABASE_URL` | cadena de Neon con `sslmode=require` |
-   | `STORAGE_DRIVER` | `s3` |
-   | `S3_ENDPOINT` | endpoint de Neon Object Storage |
-   | `S3_REGION` | `auto` |
-   | `S3_BUCKET` | nombre del bucket |
-   | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | credenciales del bucket |
-   | `S3_FORCE_PATH_STYLE` | `true` |
-   | `PUBLIC_BASE_URL` | `https://tu-proyecto.vercel.app` (opcional en Vercel) |
-   | `S3_PUBLIC_BASE_URL` | opcional; si lo omites, las fotos se sirven por `/api/files/*` con token |
+### 2. Probar Neon y el bucket antes de subir
+```bash
+npm run check            # Postgres, tablas, índice único, subir/leer/borrar un objeto en envios-bazares
+npm run dev              # en otra terminal:
+curl 'http://localhost:3000/api/health?db=1'
+curl -H "Authorization: Bearer $API_TOKEN" 'http://localhost:3000/api/envios'
+```
 
-5. **Despliega** y prueba:
-   ```bash
-   curl https://tu-proyecto.vercel.app/api/health
-   curl -H "Authorization: Bearer $API_TOKEN" https://tu-proyecto.vercel.app/api/envios
-   ```
+### 3. Variables en Vercel (Settings → Environment Variables, *Production*)
+`API_TOKEN`, `DATABASE_URL`, `STORAGE_DRIVER=s3`, `S3_BUCKET=envios-bazares`, `S3_ENDPOINT`, `S3_REGION=auto`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE=true`, `CORS_ORIGIN=*` y, opcionalmente, `S3_PUBLIC_BASE_URL` y `PUBLIC_BASE_URL`. En Vercel `STORAGE_DRIVER=local` está prohibido.
 
-**Límite de cuerpo:** Vercel acepta ~4,5 MB por petición. Las fotos se reciben en memoria (máx. 4 MB cada una, hasta 10) y se suben directo al bucket; la app las comprime (1600 px). Si una sincronización de incidente con muchas fotos supera el límite, Vercel responde `413`: envía menos fotos por petición o usa servidor propio.
+### 4. Desplegar
+```bash
+npm i -g vercel
+vercel link
+vercel --prod
+curl 'https://TU-PROYECTO.vercel.app/api/health?db=1'
+```
+En la app: URL base `https://TU-PROYECTO.vercel.app` (sin `/api`) y el `API_TOKEN`.
 
-**Fotos:** `GET /api/files/<key>` valida el token y entrega el archivo en streaming desde el bucket, sin tocar disco.
+**CORS:** habilitado para `Authorization` y `Content-Type` con `GET, POST, PUT, DELETE, OPTIONS` (necesario para Flutter Web). Restríngelo con `CORS_ORIGIN=https://tu-app.com`.
+
+**Límite:** Vercel acepta ~4,5 MB por petición; multer recibe en memoria (máx. 4 MB por foto, hasta 10) y sube directo al bucket. Si una sincronización de incidente con muchas fotos lo supera, Vercel responde `413`.
 
 ## Pruebas
 

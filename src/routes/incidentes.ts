@@ -27,9 +27,9 @@ incidentesRouter.post('/sync', upload.array('fotos', 10), async (req, res, next)
     const keysNuevas: string[] = [];
     const urlsNuevas: string[] = [];
     try {
-      const base = `incidentes/${idParaRuta(i.id)}/${Date.now()}`;
+      const ts = Date.now();
       for (const [n, f] of archivos.entries()) {
-        const key = `${base}-${n}${extensionDe(f.mimetype)}`;
+        const key = `incidentes/${idParaRuta(i.id)}/${n}-${ts}${extensionDe(f.mimetype)}`;
         await storage.put(key, f.buffer, f.mimetype);
         keysNuevas.push(key);
         urlsNuevas.push(storage.urlFor(key));

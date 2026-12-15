@@ -1,6 +1,8 @@
 import express, { NextFunction, Request, Response } from 'express';
+import cors from 'cors';
 import multer from 'multer';
 import { requireAuth } from './auth';
+import { getConfig } from './config';
 import { configRouter } from './routes/config';
 import { enviosRouter } from './routes/envios';
 import { filesRouter } from './routes/files';
@@ -11,6 +13,16 @@ import { incidentesRouter } from './routes/incidentes';
 export function createApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  // CORS (Flutter Web): `CORS_ORIGIN` = "*" o lista separada por comas.
+  const origen = getConfig().corsOrigin;
+  app.use(
+    cors({
+      origin: origen === '*' ? '*' : origen.split(',').map((o) => o.trim()).filter(Boolean),
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Authorization', 'Content-Type'],
+      maxAge: 86400,
+    }),
+  );
   app.use(express.json({ limit: '2mb' }));
 
   // Único endpoint sin autenticación.

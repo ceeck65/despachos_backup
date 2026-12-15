@@ -51,7 +51,7 @@ enviosRouter.post('/sync', upload.single('foto'), async (req, res, next) => {
     let nuevaKey: string | null = null;
     let fotoUrl: string | null = null;
     if (req.file) {
-      nuevaKey = `envios/${idParaRuta(e.id)}/${Date.now()}${extensionDe(req.file.mimetype)}`;
+      nuevaKey = `envios/${idParaRuta(e.agencia.toLowerCase())}/${idParaRuta(e.tracking.replace(/\s/g, ''))}-${Date.now()}${extensionDe(req.file.mimetype)}`;
       await storage.put(nuevaKey, req.file.buffer, req.file.mimetype);
       fotoUrl = storage.urlFor(nuevaKey);
     }

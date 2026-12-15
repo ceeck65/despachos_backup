@@ -6,6 +6,7 @@ export interface AppConfig {
   port: number;
   apiToken: string;
   publicBaseUrl: string;
+  corsOrigin: string;
   databaseUrl: string;
   databaseSsl: boolean;
   storageDriver: StorageDriver;
@@ -49,6 +50,7 @@ export function getConfig(): AppConfig {
           ? `https://${e.VERCEL_PROJECT_PRODUCTION_URL || e.VERCEL_URL}`
           : ''),
     ),
+    corsOrigin: e.CORS_ORIGIN || '*',
     databaseUrl: e.DATABASE_URL || '',
     databaseSsl: bool(e.DATABASE_SSL, /sslmode=(require|verify)/i.test(e.DATABASE_URL || '')),
     storageDriver: driver,
@@ -60,7 +62,11 @@ export function getConfig(): AppConfig {
       accessKeyId: e.S3_ACCESS_KEY_ID || '',
       secretAccessKey: e.S3_SECRET_ACCESS_KEY || '',
       forcePathStyle: bool(e.S3_FORCE_PATH_STYLE, true),
-      publicBaseUrl: trimSlash(e.S3_PUBLIC_BASE_URL || ''),
+      // Bucket público: sin S3_PUBLIC_BASE_URL se arma <endpoint>/<bucket>.
+      publicBaseUrl: trimSlash(
+        e.S3_PUBLIC_BASE_URL ||
+          (e.S3_ENDPOINT && e.S3_BUCKET ? `${trimSlash(e.S3_ENDPOINT)}/${e.S3_BUCKET}` : ''),
+      ),
     },
   };
   return cached;
