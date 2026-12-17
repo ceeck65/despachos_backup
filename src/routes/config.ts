@@ -16,6 +16,7 @@ configRouter.get('/', async (_req, res, next) => {
         negocio: null,
         plantilla_despacho: null,
         plantilla_incidente: null,
+        plantilla_guia: null,
         datos_pago: null,
         contactos_copia: [],
         updated_at: null,
@@ -36,17 +37,19 @@ const guardarConfig: RequestHandler = async (req, res, next) => {
     const c = parsed.value;
     const r = await query<ConfigRow>(
       `INSERT INTO configuracion
-         (clave, negocio, plantilla_despacho, plantilla_incidente, datos_pago, contactos_copia, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6::jsonb,NOW())
+         (clave, negocio, plantilla_despacho, plantilla_incidente, plantilla_guia, datos_pago, contactos_copia, updated_at)
+       VALUES ($1,$2,$3,$4,$7,$5,$6::jsonb,NOW())
        ON CONFLICT (clave) DO UPDATE SET
          negocio = EXCLUDED.negocio,
          plantilla_despacho = EXCLUDED.plantilla_despacho,
          plantilla_incidente = EXCLUDED.plantilla_incidente,
+         -- Una app antigua no envía la guía: se conserva la guardada.
+         plantilla_guia = COALESCE(EXCLUDED.plantilla_guia, configuracion.plantilla_guia),
          datos_pago = EXCLUDED.datos_pago,
          contactos_copia = EXCLUDED.contactos_copia,
          updated_at = NOW()
        RETURNING *`,
-      [CLAVE, c.negocio, c.plantilla_despacho, c.plantilla_incidente, c.datos_pago, JSON.stringify(c.contactos_copia)],
+      [CLAVE, c.negocio, c.plantilla_despacho, c.plantilla_incidente, c.datos_pago, JSON.stringify(c.contactos_copia), c.plantilla_guia],
     );
     res.json({ ok: true, config: r.rows[0] });
   } catch (err) {

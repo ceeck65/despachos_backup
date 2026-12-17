@@ -41,7 +41,26 @@ export interface ConfigRow {
   negocio: string | null;
   plantilla_despacho: string | null;
   plantilla_incidente: string | null;
+  plantilla_guia: string | null;
   datos_pago: string | null;
   contactos_copia: Contacto[];
+  updated_at: Date;
+}
+
+export interface PreDespachoRow {
+  id: string;
+  nombre: string;
+  cedula: string;
+  telefono: string;
+  agencia: string;
+  oficina: string;
+  codigo_agencia: string;
+  direccion: string;
+  pedido: string;
+  texto_original: string;
+  convertido: boolean;
+  envio_id: string | null;
+  eliminado: boolean;
+  created_at: Date;
   updated_at: Date;
 }

@@ -14,6 +14,7 @@ Todos exigen `Authorization: Bearer <API_TOKEN>` excepto `GET /api/health`.
 | `GET /api/envios` | Filtros: `q`, `agencia`, `estado` (`activos`\|`archivados`\|`todos`), `desde`, `hasta`, `orden` (`asc`\|`desc`), `limit` (máx. 200), `offset`. Responde `{ total, limit, offset, items }`. |
 | `POST /api/incidentes/sync` | `multipart/form-data`: `data` (JSON) + `fotos` (0 a 10). Con fotos nuevas reemplaza las anteriores. Devuelve `fotos_urls`. |
 | `GET /api/incidentes` | Lista paginada (`limit`, `offset`). |
+| `POST /api/predespachos/sync` · `GET /api/predespachos` | Pre-despachos (formulario del cliente: nombre, cédula, teléfono, agencia, oficina, código de agencia, dirección y pedido). `POST` hace upsert por `id` (JSON); `GET` filtra por `estado` (`pendientes`\|`convertidos`\|`todos`) y con `incluir_eliminados=1` entrega también los borrados lógicos. |
 | `GET /api/config` · `PUT /api/config` (alias `PUT /api/config/sync`) | Negocio, plantillas, datos de pago y contactos de copia. |
 | `GET /api/files/<key>` | Respaldo: sirve una foto con token (lo normal es usar la URL pública). |
 

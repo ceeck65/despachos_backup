@@ -136,10 +136,60 @@ export function parseIncidente(o: Obj): Result<IncidenteInput> {
   };
 }
 
+export interface PreDespachoInput {
+  id: string;
+  nombre: string;
+  cedula: string;
+  telefono: string;
+  agencia: string;
+  oficina: string;
+  codigo_agencia: string;
+  direccion: string;
+  pedido: string;
+  texto_original: string;
+  convertido: boolean;
+  envio_id: string | null;
+  eliminado: boolean;
+  created_at: Date | null;
+}
+
+export function parsePreDespacho(o: Obj): Result<PreDespachoInput> {
+  const id = safeId(o);
+  if (!id.ok) return id;
+  let created: Date | null = null;
+  if (o.created_at !== undefined && o.created_at !== null && o.created_at !== '') {
+    created = new Date(String(o.created_at));
+    if (Number.isNaN(created.getTime())) {
+      return { ok: false, error: 'created_at no es una fecha válida (ISO 8601)' };
+    }
+  }
+  const envioId = str(o, 'envio_id', 100).trim();
+  return {
+    ok: true,
+    value: {
+      id: id.value,
+      nombre: str(o, 'nombre', 200).trim(),
+      cedula: str(o, 'cedula', 50).trim(),
+      telefono: str(o, 'telefono', 50).trim(),
+      agencia: normAgencia(str(o, 'agencia', 100)),
+      oficina: str(o, 'oficina', 200).trim(),
+      codigo_agencia: str(o, 'codigo_agencia', 50).trim(),
+      direccion: str(o, 'direccion', 1000).trim(),
+      pedido: str(o, 'pedido', 2000).trim(),
+      texto_original: str(o, 'texto_original', 8000),
+      convertido: bool(o, 'convertido'),
+      envio_id: envioId || null,
+      eliminado: bool(o, 'eliminado'),
+      created_at: created,
+    },
+  };
+}
+
 export interface ConfigInput {
   negocio: string | null;
   plantilla_despacho: string | null;
   plantilla_incidente: string | null;
+  plantilla_guia: string | null;
   datos_pago: string | null;
   contactos_copia: Contacto[];
 }
@@ -166,6 +216,7 @@ export function parseConfig(o: Obj): Result<ConfigInput> {
       negocio: opt('negocio', 200),
       plantilla_despacho: opt('plantilla_despacho', 8000),
       plantilla_incidente: opt('plantilla_incidente', 8000),
+      plantilla_guia: opt('plantilla_guia', 8000),
       datos_pago: opt('datos_pago', 2000),
       contactos_copia: contactos,
     },

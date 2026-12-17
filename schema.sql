@@ -47,7 +47,31 @@ CREATE TABLE IF NOT EXISTS configuracion (
   negocio             TEXT,
   plantilla_despacho  TEXT,
   plantilla_incidente TEXT,
+  plantilla_guia      TEXT,
   datos_pago          TEXT,
   contactos_copia     JSONB       NOT NULL DEFAULT '[]'::jsonb,
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Plantilla de la Guía de Envío en blanco (bases creadas antes de esta columna).
+ALTER TABLE configuracion ADD COLUMN IF NOT EXISTS plantilla_guia TEXT;
+
+-- Pre-despachos: formulario que llena el cliente antes de despachar.
+CREATE TABLE IF NOT EXISTS predespachos (
+  id              TEXT PRIMARY KEY,
+  nombre          TEXT        NOT NULL DEFAULT '',
+  cedula          TEXT        NOT NULL DEFAULT '',
+  telefono        TEXT        NOT NULL DEFAULT '',
+  agencia         TEXT        NOT NULL DEFAULT '',
+  oficina         TEXT        NOT NULL DEFAULT '',
+  codigo_agencia  TEXT        NOT NULL DEFAULT '',
+  direccion       TEXT        NOT NULL DEFAULT '',
+  pedido          TEXT        NOT NULL DEFAULT '',
+  texto_original  TEXT        NOT NULL DEFAULT '',
+  convertido      BOOLEAN     NOT NULL DEFAULT FALSE,
+  envio_id        TEXT,
+  eliminado       BOOLEAN     NOT NULL DEFAULT FALSE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS predespachos_created_idx ON predespachos (created_at DESC);

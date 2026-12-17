@@ -22,11 +22,11 @@ async function main(): Promise<void> {
   await paso('Tablas', async () => {
     const r = await query<{ t: string }>(
       `SELECT table_name AS t FROM information_schema.tables
-       WHERE table_schema = 'public' AND table_name IN ('envios','incidentes','configuracion')`,
+       WHERE table_schema = 'public' AND table_name IN ('envios','incidentes','configuracion','predespachos')`,
     );
-    const faltan = ['envios', 'incidentes', 'configuracion'].filter((t) => !r.rows.some((x) => x.t === t));
+    const faltan = ['envios', 'incidentes', 'configuracion', 'predespachos'].filter((t) => !r.rows.some((x) => x.t === t));
     if (faltan.length) throw new Error(`faltan ${faltan.join(', ')} (ejecuta npm run migrate)`);
-    return 'envios, incidentes, configuracion';
+    return 'envios, incidentes, configuracion, predespachos';
   });
   await paso('Índice único agencia+tracking', async () => {
     const r = await query(`SELECT 1 FROM pg_indexes WHERE indexname = 'envios_agencia_tracking_norm_idx'`);

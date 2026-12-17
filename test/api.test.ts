@@ -52,7 +52,7 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
   before(async () => {
     const { getPool, closePool } = await import('../src/db');
     await getPool().query(readFileSync(join(__dirname, '..', 'schema.sql'), 'utf8'));
-    await getPool().query('TRUNCATE envios, incidentes, configuracion');
+    await getPool().query('TRUNCATE envios, incidentes, configuracion, predespachos');
     const { createApp } = await import('../src/app');
     const server = createApp().listen(0);
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -182,16 +182,37 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
     assert.equal((await fetch(`${base}/api/incidentes/sync`, { method: 'POST', headers, body: noImg })).status, 400);
   });
 
+  it('pre-despachos: upsert, listado, conversión y borrado lógico', async () => {
+    const h = { ...headers, 'Content-Type': 'application/json' };
+    const base0 = { id: 'p1', nombre: 'Maira Guillen', cedula: 'V-29522066', telefono: '584147024305', agencia: 'MRW', oficina: 'SOCOPO', codigo_agencia: '0601000', direccion: 'Calle 1', pedido: '1 monopatin' };
+    const put = await fetch(`${base}/api/predespachos/sync`, { method: 'POST', headers: h, body: JSON.stringify(base0) });
+    assert.equal(put.status, 200);
+    let lista = (await (await fetch(`${base}/api/predespachos?estado=pendientes`, { headers })).json()) as { total: number; items: { codigo_agencia: string }[] };
+    assert.equal(lista.total, 1);
+    assert.equal(lista.items[0]?.codigo_agencia, '0601000');
+    await fetch(`${base}/api/predespachos/sync`, { method: 'POST', headers: h, body: JSON.stringify({ ...base0, convertido: true, envio_id: 'e1' }) });
+    lista = (await (await fetch(`${base}/api/predespachos?estado=pendientes`, { headers })).json()) as typeof lista;
+    assert.equal(lista.total, 0);
+    await fetch(`${base}/api/predespachos/sync`, { method: 'POST', headers: h, body: JSON.stringify({ ...base0, eliminado: true }) });
+    lista = (await (await fetch(`${base}/api/predespachos`, { headers })).json()) as typeof lista;
+    assert.equal(lista.total, 0);
+    lista = (await (await fetch(`${base}/api/predespachos?incluir_eliminados=1`, { headers })).json()) as typeof lista;
+    assert.equal(lista.total, 1);
+    const mala = await fetch(`${base}/api/predespachos/sync`, { method: 'POST', headers: h, body: JSON.stringify({ nombre: 'sin id' }) });
+    assert.equal(mala.status, 400);
+  });
+
   it('configuración: GET vacío, PUT y GET', async () => {
     const vacio = (await (await fetch(`${base}/api/config`, { headers })).json()) as { negocio: string | null; contactos_copia: unknown[] };
     assert.equal(vacio.negocio, null);
     assert.deepEqual(vacio.contactos_copia, []);
-    const body = { negocio: 'Mi Tienda', plantilla_despacho: 'Hola {destinatario}', plantilla_incidente: 'Inc {cliente}', datos_pago: 'Banco X', contactos_copia: [{ rol: 'Jefe', nombre: 'Pedro', telefono: '584121111111' }] };
+    const body = { negocio: 'Mi Tienda', plantilla_despacho: 'Hola {destinatario}', plantilla_incidente: 'Inc {cliente}', plantilla_guia: 'Guía de Envío✅\nNombre: ', datos_pago: 'Banco X', contactos_copia: [{ rol: 'Jefe', nombre: 'Pedro', telefono: '584121111111' }] };
     const put = await fetch(`${base}/api/config/sync`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal(put.status, 200);
     const got = (await (await fetch(`${base}/api/config`, { headers })).json()) as typeof body;
     assert.equal(got.negocio, 'Mi Tienda');
     assert.equal(got.datos_pago, 'Banco X');
+    assert.equal(got.plantilla_guia, 'Guía de Envío✅\nNombre: ');
     assert.deepEqual(got.contactos_copia, body.contactos_copia);
     const mala = await fetch(`${base}/api/config/sync`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ contactos_copia: 'no' }) });
     assert.equal(mala.status, 400);

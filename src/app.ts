@@ -8,6 +8,7 @@ import { enviosRouter } from './routes/envios';
 import { filesRouter } from './routes/files';
 import { healthRouter } from './routes/health';
 import { incidentesRouter } from './routes/incidentes';
+import { predespachosRouter } from './routes/predespachos';
 
 /** Construye la app Express (la usan `server.ts` y la función serverless de Vercel). */
 export function createApp(): express.Express {
@@ -36,6 +37,7 @@ export function createApp(): express.Express {
   app.use('/api', requireAuth);
   app.use('/api/envios', enviosRouter);
   app.use('/api/incidentes', incidentesRouter);
+  app.use('/api/predespachos', predespachosRouter);
   app.use('/api/config', configRouter);
   app.use('/api/files', filesRouter);
 
