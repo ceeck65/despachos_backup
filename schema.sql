@@ -96,3 +96,7 @@ CREATE INDEX IF NOT EXISTS predespachos_created_idx ON predespachos (created_at 
 -- `updated_at` lo fija el servidor en cada upsert de POST /api/predespachos/sync.
 -- Observaciones libres del pre-despacho (bases creadas antes de esta columna).
 ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS observaciones TEXT NOT NULL DEFAULT '';
+
+-- Pre-despachos creados a propósito como registro aparte (botón «Crear como nuevo» del aviso de
+-- duplicado): la app no los fusiona con otro parecido al sincronizar.
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS independiente BOOLEAN NOT NULL DEFAULT FALSE;

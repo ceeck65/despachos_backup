@@ -16,8 +16,8 @@ predespachosRouter.post('/sync', async (req, res, next) => {
     const r = await query<PreDespachoRow>(
       `INSERT INTO predespachos
          (id, nombre, cedula, telefono, agencia, oficina, codigo_agencia, direccion, pedido,
-          texto_original, convertido, envio_id, eliminado, created_at, updated_at, observaciones)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, COALESCE($14, NOW()), NOW(), COALESCE($15, ''))
+          texto_original, convertido, envio_id, eliminado, created_at, updated_at, observaciones, independiente)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, COALESCE($14, NOW()), NOW(), COALESCE($15, ''), COALESCE($16, FALSE))
        ON CONFLICT (id) DO UPDATE SET
          nombre = EXCLUDED.nombre,
          cedula = EXCLUDED.cedula,
@@ -33,11 +33,13 @@ predespachosRouter.post('/sync', async (req, res, next) => {
          eliminado = EXCLUDED.eliminado,
          -- Una app antigua no envía observaciones: se conservan las guardadas.
          observaciones = COALESCE($15, predespachos.observaciones),
+         -- Igual con independiente: una app antigua no lo envía y no debe borrarlo.
+         independiente = COALESCE($16, predespachos.independiente),
          updated_at = NOW()
        RETURNING *`,
       [
         p.id, p.nombre, p.cedula, p.telefono, p.agencia, p.oficina, p.codigo_agencia, p.direccion,
-        p.pedido, p.texto_original, p.convertido, p.envio_id, p.eliminado, p.created_at, p.observaciones,
+        p.pedido, p.texto_original, p.convertido, p.envio_id, p.eliminado, p.created_at, p.observaciones, p.independiente,
       ],
     );
     res.json({ ok: true, predespacho: r.rows[0] });

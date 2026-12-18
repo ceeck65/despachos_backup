@@ -225,6 +225,25 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
     assert.equal((await leer())?.observaciones, '');
   });
 
+  it('pre-despachos: independiente se guarda y una app antigua no lo pisa', async () => {
+    const h = { ...headers, 'Content-Type': 'application/json' };
+    const sync = (b: object) => fetch(`${base}/api/predespachos/sync`, { method: 'POST', headers: h, body: JSON.stringify(b) });
+    const leer = async () => {
+      const r = (await (await fetch(`${base}/api/predespachos?estado=pendientes`, { headers })).json()) as { items: { id: string; independiente: boolean }[] };
+      return r.items.find((i) => i.id === 'ind1');
+    };
+    const base0 = { id: 'ind1', nombre: 'Ana', pedido: '1 patín' };
+    assert.equal((await sync(base0)).status, 200);
+    assert.equal((await leer())?.independiente, false);
+    await sync({ ...base0, independiente: true });
+    assert.equal((await leer())?.independiente, true);
+    // App antigua: no envía el campo → se conserva.
+    await sync({ ...base0, nombre: 'Ana María' });
+    assert.equal((await leer())?.independiente, true);
+    await sync({ ...base0, independiente: false });
+    assert.equal((await leer())?.independiente, false);
+  });
+
   it('login: JWT, /me, rutas protegidas, token manipulado, inactivo y API_TOKEN estático', async () => {
     const { guardarUsuario } = await import('../src/usuarios');
     const { getPool } = await import('../src/db');

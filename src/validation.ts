@@ -152,6 +152,8 @@ export interface PreDespachoInput {
   convertido: boolean;
   envio_id: string | null;
   eliminado: boolean;
+  /** `null` = la app no envió el campo (app antigua): se conserva el guardado. */
+  independiente: boolean | null;
   created_at: Date | null;
 }
 
@@ -183,6 +185,7 @@ export function parsePreDespacho(o: Obj): Result<PreDespachoInput> {
       convertido: bool(o, 'convertido'),
       envio_id: envioId || null,
       eliminado: bool(o, 'eliminado'),
+      independiente: o.independiente === undefined || o.independiente === null ? null : bool(o, 'independiente'),
       created_at: created,
     },
   };

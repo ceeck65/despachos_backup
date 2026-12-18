@@ -62,6 +62,7 @@ export interface PreDespachoRow {
   convertido: boolean;
   envio_id: string | null;
   eliminado: boolean;
+  independiente: boolean;
   created_at: Date;
   updated_at: Date;
 }
