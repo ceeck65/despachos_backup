@@ -43,7 +43,8 @@ pedidosRouter.get('/', async (req, res, next) => {
       const like = add(`%${s('q').replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
       where.push(
         `(nombre ILIKE ${like} OR cedula ILIKE ${like} OR telefono ILIKE ${like} OR pedido ILIKE ${like}
-          OR agencia ILIKE ${like} OR oficina ILIKE ${like} OR direccion ILIKE ${like})`,
+          OR agencia ILIKE ${like} OR oficina ILIKE ${like} OR direccion ILIKE ${like}
+          OR ('WEB-' || right(id, 6)) ILIKE ${like})`,
       );
     }
     if (s('metodo_entrega')) {

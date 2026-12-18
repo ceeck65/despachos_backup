@@ -68,25 +68,34 @@ export function parsePedidoPublico(o: Obj): Result<PedidoPublico> {
   if (nombre.length < 3) return { ok: false, error: 'Escribe tu nombre y apellido' };
   const telefono = normalizarTelefonoPublico(String(o.telefono ?? ''));
   if (!telefono) return { ok: false, error: 'Escribe un teléfono válido' };
-  const pedido = t(o, 'pedido', 2000);
-  if (!pedido) return { ok: false, error: 'Indica qué pedido hiciste' };
-
+  const cedula = t(o, 'cedula', 50);
+  if (!cedula) return { ok: false, error: 'Escribe tu cédula o RIF' };
   const metodo = enumOVacio(o.metodo_entrega, METODOS_ENTREGA);
   if (metodo === null) return { ok: false, error: 'Método de entrega no válido' };
+  if (!metodo && !(o.es_baul === true || o.es_baul === 'true' || o.es_baul === 1 || o.es_baul === '1')) {
+    return { ok: false, error: 'Elige el método de entrega' };
+  }
+  const agencia = t(o, 'agencia', 100).replace(/\s+/g, ' ');
+  if (!agencia) return { ok: false, error: 'Elige la agencia de envío' };
+  const direccion = t(o, 'direccion', 1000);
+  if (!direccion) return { ok: false, error: 'Escribe tu dirección y estado' };
+  const pedido = t(o, 'pedido', 2000);
+  if (!pedido) return { ok: false, error: 'Indica qué pedido hiciste' };
   const medio = enumOVacio(o.medio_pago, MEDIOS_PAGO);
   if (medio === null) return { ok: false, error: 'Medio de pago no válido' };
+  if (!medio) return { ok: false, error: 'Elige el medio de pago' };
   const baul = metodo === 'baul' || o.es_baul === true || o.es_baul === 'true' || o.es_baul === 1 || o.es_baul === '1';
 
   return {
     ok: true,
     value: {
       nombre,
-      cedula: t(o, 'cedula', 50),
+      cedula,
       telefono,
-      agencia: t(o, 'agencia', 100).replace(/\s+/g, ' ') || 'Otra',
+      agencia,
       oficina: t(o, 'oficina', 200),
       codigo_agencia: t(o, 'codigo_agencia', 50),
-      direccion: t(o, 'direccion', 1000),
+      direccion,
       pedido,
       metodo_entrega: baul ? 'baul' : metodo,
       es_baul: baul,

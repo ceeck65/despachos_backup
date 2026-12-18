@@ -8,7 +8,16 @@ import {
   parsePedidoPublico,
 } from '../src/public';
 
-const base = { nombre: 'Ana Perez', telefono: '0412-565-6980', pedido: '1 carpa' };
+const base = {
+  nombre: 'Ana Perez',
+  telefono: '0412-565-6980',
+  pedido: '1 carpa',
+  cedula: 'V-29522066',
+  metodo_entrega: 'envio_agencia',
+  agencia: 'MRW',
+  direccion: 'Calle 1, Zulia',
+  medio_pago: 'pago_movil',
+};
 
 describe('formulario público: validación pura', () => {
   it('normaliza teléfonos venezolanos e internacionales', () => {
@@ -29,6 +38,24 @@ describe('formulario público: validación pura', () => {
     assert.equal(parsePedidoPublico({ ...base, telefono: 'abc' }).ok, false);
     assert.equal(parsePedidoPublico({ ...base, pedido: '  ' }).ok, false);
     assert.equal(parsePedidoPublico(base).ok, true);
+  });
+
+  it('exige cédula, método de entrega, agencia, dirección y medio de pago', () => {
+    for (const k of ['cedula', 'metodo_entrega', 'agencia', 'direccion', 'medio_pago']) {
+      assert.equal(parsePedidoPublico({ ...base, [k]: '' }).ok, false, k);
+      assert.equal(parsePedidoPublico({ ...base, [k]: '  ' }).ok, false, k);
+    }
+    const r = parsePedidoPublico({ ...base, agencia: '  ' });
+    assert.ok(!r.ok);
+    assert.equal(r.error, 'Elige la agencia de envío');
+    // La agencia ya no se rellena sola con «Otra».
+    const ok = parsePedidoPublico({ ...base, agencia: ' Zoom ' });
+    assert.ok(ok.ok);
+    assert.equal(ok.value.agencia, 'Zoom');
+    // Baúl sustituye al método de entrega.
+    const { metodo_entrega: _m, ...sin } = base;
+    assert.equal(parsePedidoPublico(sin).ok, false);
+    assert.equal(parsePedidoPublico({ ...sin, es_baul: true }).ok, true);
   });
 
   it('Baúl: por método o por la marca, y no se pierde', () => {
