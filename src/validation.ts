@@ -1,3 +1,4 @@
+import { MEDIOS_PAGO, METODOS_ENTREGA, enumOVacio } from './public';
 import { Contacto } from './types';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -154,6 +155,14 @@ export interface PreDespachoInput {
   eliminado: boolean;
   /** `null` = la app no envió el campo (app antigua): se conserva el guardado. */
   independiente: boolean | null;
+  /** `null` en los campos de pago/entrega = la app no los envió (se conserva lo guardado). */
+  metodo_entrega: string | null;
+  es_baul: boolean | null;
+  medio_pago: string | null;
+  monto_cancelar: string | null;
+  referencia_pago: string | null;
+  comprobante_url: string | null;
+  origen: string;
   created_at: Date | null;
 }
 
@@ -186,6 +195,13 @@ export function parsePreDespacho(o: Obj): Result<PreDespachoInput> {
       envio_id: envioId || null,
       eliminado: bool(o, 'eliminado'),
       independiente: o.independiente === undefined || o.independiente === null ? null : bool(o, 'independiente'),
+      metodo_entrega: o.metodo_entrega === undefined || o.metodo_entrega === null ? null : (enumOVacio(o.metodo_entrega, METODOS_ENTREGA) ?? ''),
+      es_baul: o.es_baul === undefined || o.es_baul === null ? null : bool(o, 'es_baul'),
+      medio_pago: o.medio_pago === undefined || o.medio_pago === null ? null : (enumOVacio(o.medio_pago, MEDIOS_PAGO) ?? ''),
+      monto_cancelar: o.monto_cancelar === undefined || o.monto_cancelar === null ? null : str(o, 'monto_cancelar', 50).trim(),
+      referencia_pago: o.referencia_pago === undefined || o.referencia_pago === null ? null : str(o, 'referencia_pago', 100).trim(),
+      comprobante_url: o.comprobante_url === undefined || o.comprobante_url === null ? null : str(o, 'comprobante_url', 1000).trim(),
+      origen: o.origen === 'publico' ? 'publico' : 'interno',
       created_at: created,
     },
   };

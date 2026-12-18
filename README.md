@@ -5,7 +5,7 @@ Guarda envíos, incidentes, fotos y configuración. La app sigue siendo *offline
 
 ## Endpoints
 
-Todos exigen `Authorization: Bearer <token>` excepto `GET /api/health` y `POST /api/auth/login`. El token es el **JWT** de una sesión (login) o, por compatibilidad con instalaciones anteriores, el `API_TOKEN` estático.
+Todos exigen `Authorization: Bearer <token>` excepto `GET /api/health`, `POST /api/auth/login` y `POST /api/public/pre-despachos`. El token es el **JWT** de una sesión (login) o, por compatibilidad con instalaciones anteriores, el `API_TOKEN` estático.
 
 | Método y ruta | Descripción |
 | --- | --- |
@@ -17,6 +17,7 @@ Todos exigen `Authorization: Bearer <token>` excepto `GET /api/health` y `POST /
 | `POST /api/incidentes/sync` | `multipart/form-data`: `data` (JSON) + `fotos` (0 a 10). Con fotos nuevas reemplaza las anteriores. Devuelve `fotos_urls`. |
 | `GET /api/incidentes` | Lista paginada (`limit`, `offset`). |
 | `POST /api/predespachos/sync` · `GET /api/predespachos` | Pre-despachos (formulario del cliente: nombre, cédula, teléfono, agencia, oficina, código de agencia, dirección y pedido). `POST` hace upsert por `id` (JSON); `GET` filtra por `estado` (`pendientes`\|`convertidos`\|`todos`) y con `incluir_eliminados=1` entrega también los borrados lógicos. |
+| `POST /api/public/pre-despachos` | **Público** (formulario `/guia` o `/pedido` de la web). `multipart/form-data`: `data` (JSON: `nombre`, `telefono` y `pedido` obligatorios; `cedula`, `agencia`, `oficina`, `codigo_agencia`, `direccion`, `metodo_entrega`, `medio_pago`, `monto_cancelar`, `referencia_pago`, `es_baul`) + `comprobante` opcional (JPG, PNG, WebP o PDF, máx. 4 MB, validado por su firma). Crea un pre-despacho pendiente con `origen = publico`. Responde `201 { folio, baul, comprobante }`. `Baúl` = `metodo_entrega: "baul"`. Límite por IP (`PUBLIC_RATE_MAX` cada `PUBLIC_RATE_WINDOW_MIN` min → `429`) y por hora; el campo trampa `website` descarta bots sin avisar. El comprobante se sirve solo con sesión por `GET /api/files/comprobantes/<id>.<ext>`. |
 | `GET /api/config` · `PUT /api/config` (alias `PUT /api/config/sync`) | Negocio, plantillas, datos de pago y contactos de copia. |
 | `GET /api/files/<key>` | Respaldo: sirve una foto con token (lo normal es usar la URL pública). |
 

@@ -63,6 +63,20 @@ export interface PreDespachoRow {
   envio_id: string | null;
   eliminado: boolean;
   independiente: boolean;
+  metodo_entrega: string;
+  es_baul: boolean;
+  medio_pago: string;
+  monto_cancelar: string;
+  referencia_pago: string;
+  comprobante_url: string;
+  origen: string;
+  estatus_aprobacion: string;
+  aprobado_at: Date | null;
+  aprobado_por: string;
+  fusionado_en: string;
+  rechazado_at: Date | null;
+  rechazado_por: string;
+  motivo_rechazo: string;
   created_at: Date;
   updated_at: Date;
 }

@@ -54,7 +54,7 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
   before(async () => {
     const { getPool, closePool } = await import('../src/db');
     await getPool().query(readFileSync(join(__dirname, '..', 'schema.sql'), 'utf8'));
-    await getPool().query('TRUNCATE envios, incidentes, configuracion, predespachos, usuarios RESTART IDENTITY');
+    await getPool().query('TRUNCATE envios, incidentes, configuracion, predespachos, usuarios, public_intentos RESTART IDENTITY');
     const { createApp } = await import('../src/app');
     const server = createApp().listen(0);
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -242,6 +242,325 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
     assert.equal((await leer())?.independiente, true);
     await sync({ ...base0, independiente: false });
     assert.equal((await leer())?.independiente, false);
+  });
+
+  const pedidoPublico = async (over: Record<string, unknown> = {}, ip = '203.0.113.50') => {
+    const r = await fetch(`${base}/api/public/pre-despachos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip },
+      body: JSON.stringify({ nombre: 'Maira Guillén', telefono: '0412-565-6980', pedido: '1 carpa rosada', ...over }),
+    });
+    assert.equal(r.status, 201);
+    return r.json() as Promise<{ folio: string }>;
+  };
+  const jh = { ...headers, 'Content-Type': 'application/json' };
+  const pend = async (qs = '') =>
+    (await (await fetch(`${base}/api/pedidos-pendientes${qs}`, { headers })).json()) as {
+      total: number;
+      items: Record<string, unknown>[];
+    };
+  const aprobados = async (qs = '?estado=todos&limit=200') =>
+    (await (await fetch(`${base}/api/predespachos${qs}`, { headers })).json()) as {
+      total: number;
+      items: Record<string, unknown>[];
+    };
+
+  it('formulario público: entra como por_aprobar (con Baúl y comprobante) y no es pre-despacho aún', async () => {
+    const { getPool } = await import('../src/db');
+    await getPool().query('TRUNCATE public_intentos');
+    await getPool().query("DELETE FROM predespachos WHERE origen = 'publico'");
+    const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\n');
+    const fd = new FormData();
+    fd.set(
+      'data',
+      JSON.stringify({
+        nombre: 'Maira Guillén',
+        cedula: 'V-29522066',
+        telefono: '0412-565-6980',
+        agencia: 'MRW',
+        direccion: 'Calle 1, Zulia',
+        pedido: '1 carpa rosada',
+        metodo_entrega: 'baul',
+        medio_pago: 'pago_movil',
+        monto_cancelar: '25',
+        referencia_pago: '0012345',
+      }),
+    );
+    fd.set('comprobante', new Blob([PDF], { type: 'application/pdf' }), 'pago.pdf');
+    const r = await fetch(`${base}/api/public/pre-despachos`, { method: 'POST', body: fd });
+    assert.equal(r.status, 201);
+    const out = (await r.json()) as { ok: boolean; folio: string; baul: boolean; comprobante: boolean };
+    assert.match(out.folio, /^WEB-\d{6}$/);
+    assert.equal(out.baul, true);
+    assert.equal(out.comprobante, true);
+
+    // No aparece en Pre-despachos (lo que sincronizan las apps)…
+    assert.equal((await aprobados()).items.some((i) => i.nombre === 'Maira Guillén'), false);
+    assert.equal((await aprobados('?incluir_eliminados=1&limit=200')).items.some((i) => i.origen === 'publico'), false);
+
+    // …sino en la bandeja, con todos los campos crudos.
+    const bandeja = await pend();
+    const it0 = bandeja.items.find((i) => i.nombre === 'Maira Guillén');
+    assert.ok(it0);
+    assert.equal(it0.estatus_aprobacion, 'por_aprobar');
+    assert.equal(it0.telefono, '584125656980');
+    assert.equal(it0.origen, 'publico');
+    assert.equal(it0.es_baul, true);
+    assert.equal(it0.metodo_entrega, 'baul');
+    assert.equal(it0.medio_pago, 'pago_movil');
+    assert.equal(it0.monto_cancelar, '25');
+    assert.equal(it0.independiente, false);
+    assert.equal(it0.convertido, false);
+    const url = String(it0.comprobante_url);
+    assert.match(url, /\/api\/files\/comprobantes\/\d+\.pdf$/);
+
+    // El comprobante solo se ve con sesión.
+    const ruta = url.slice(url.indexOf('/api/files/'));
+    assert.equal((await fetch(`${base}${ruta}`)).status, 401);
+    const f = await fetch(`${base}${ruta}`, { headers });
+    assert.equal(f.status, 200);
+    assert.equal(f.headers.get('content-type'), 'application/pdf');
+
+    // Una app no puede colarse por el sync para tocarlo.
+    const sync = await fetch(`${base}/api/predespachos/sync`, {
+      method: 'POST',
+      headers: jh,
+      body: JSON.stringify({ id: it0.id, nombre: 'Otro', es_baul: false }),
+    });
+    assert.equal(sync.status, 409);
+    assert.equal((await pend()).items.find((i) => i.id === it0.id)?.nombre, 'Maira Guillén');
+  });
+
+  it('bandeja: exige sesión y filtra por texto, método, baúl y fechas', async () => {
+    const { getPool } = await import('../src/db');
+    await getPool().query('TRUNCATE public_intentos');
+    await getPool().query("DELETE FROM predespachos WHERE origen = 'publico'");
+    await pedidoPublico({ nombre: 'Ana Baul', pedido: '2 sillas', metodo_entrega: 'baul' }, '203.0.113.1');
+    await pedidoPublico({ nombre: 'Luis Delivery', pedido: '1 mesa', metodo_entrega: 'delivery' }, '203.0.113.2');
+    await pedidoPublico({ nombre: 'Rosa Sin', pedido: '3 carros' }, '203.0.113.3');
+
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes`)).status, 401);
+    assert.equal((await pend()).total, 3);
+    assert.deepEqual((await pend('?q=sillas')).items.map((i) => i.nombre), ['Ana Baul']);
+    assert.deepEqual((await pend('?q=565-6980')).total, 0); // se busca por el teléfono guardado
+    assert.equal((await pend('?q=584125656980')).total, 3);
+    assert.deepEqual((await pend('?metodo_entrega=delivery')).items.map((i) => i.nombre), ['Luis Delivery']);
+    assert.deepEqual((await pend('?baul=1')).items.map((i) => i.nombre), ['Ana Baul']);
+    assert.equal((await pend('?baul=0')).total, 2);
+    assert.equal((await pend('?desde=2999-01-01')).total, 0);
+    assert.equal((await pend('?hasta=2000-01-01')).total, 0);
+    assert.equal((await pend('?desde=2000-01-01')).total, 3);
+    assert.equal((await pend('?orden=asc')).items[0]?.nombre, 'Ana Baul');
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes?metodo_entrega=dron`, { headers })).status, 400);
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes?estado=raro`, { headers })).status, 400);
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes?baul=2`, { headers })).status, 400);
+  });
+
+  it('bandeja: editar corrige datos y mantiene coherente el Baúl', async () => {
+    const { getPool } = await import('../src/db');
+    await getPool().query('TRUNCATE public_intentos');
+    await getPool().query("DELETE FROM predespachos WHERE origen = 'publico'");
+    await pedidoPublico({ metodo_entrega: 'baul' });
+    const id = String((await pend()).items[0]?.id);
+    const patch = (b: object) =>
+      fetch(`${base}/api/pedidos-pendientes/${id}`, { method: 'PATCH', headers: jh, body: JSON.stringify(b) });
+
+    const ok = await patch({ pedido: '2 carpas', telefono: '+57 300 123 4567', agencia: ' ZOOM ', direccion: 'Av. 5' });
+    assert.equal(ok.status, 200);
+    const p = ((await ok.json()) as { pedido: Record<string, unknown> }).pedido;
+    assert.equal(p.pedido, '2 carpas');
+    assert.equal(p.telefono, '573001234567');
+    assert.equal(p.agencia, 'ZOOM');
+    assert.equal(p.es_baul, true);
+
+    // Quitar el Baúl libera también el método.
+    const sinBaul = ((await (await patch({ es_baul: false })).json()) as { pedido: Record<string, unknown> }).pedido;
+    assert.equal(sinBaul.es_baul, false);
+    assert.equal(sinBaul.metodo_entrega, '');
+    // Elegir el método Baúl lo marca.
+    const conBaul = ((await (await patch({ metodo_entrega: 'baul' })).json()) as { pedido: Record<string, unknown> }).pedido;
+    assert.equal(conBaul.es_baul, true);
+
+    assert.equal((await patch({ pedido: '  ' })).status, 400);
+    assert.equal((await patch({ nombre: 'A' })).status, 400);
+    assert.equal((await patch({ telefono: '12' })).status, 400);
+    assert.equal((await patch({ medio_pago: 'trueque' })).status, 400);
+    assert.equal(
+      (await fetch(`${base}/api/pedidos-pendientes/no-existe`, { method: 'PATCH', headers: jh, body: '{}' })).status,
+      404,
+    );
+  });
+
+  it('bandeja: aprobar lo pasa a Pre-despachos pendiente (una sola vez)', async () => {
+    const { getPool } = await import('../src/db');
+    await getPool().query('TRUNCATE public_intentos');
+    await getPool().query("DELETE FROM predespachos WHERE origen = 'publico'");
+    await pedidoPublico({ nombre: 'Para Aprobar', metodo_entrega: 'baul' });
+    const id = String((await pend()).items[0]?.id);
+
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes/${id}/aprobar`, { method: 'POST' })).status, 401);
+    const r = await fetch(`${base}/api/pedidos-pendientes/${id}/aprobar`, { method: 'POST', headers });
+    assert.equal(r.status, 200);
+    const fila = ((await r.json()) as { predespacho: Record<string, unknown> }).predespacho;
+    assert.equal(fila.estatus_aprobacion, 'aprobado');
+    assert.ok(fila.aprobado_at);
+    assert.equal(fila.convertido, false);
+    assert.equal(fila.eliminado, false);
+
+    // Sale de la bandeja y entra al listado de pre-despachos pendientes (con su Baúl).
+    assert.equal((await pend()).total, 0);
+    const pendientes = await aprobados('?estado=pendientes');
+    const nuevo = pendientes.items.find((i) => i.id === id);
+    assert.ok(nuevo);
+    assert.equal(nuevo.es_baul, true);
+    assert.equal(nuevo.origen, 'publico');
+
+    // Ya aprobado: otra aprobación o un rechazo dan 409; un id inexistente, 404.
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes/${id}/aprobar`, { method: 'POST', headers })).status, 409);
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes/${id}/rechazar`, { method: 'POST', headers })).status, 409);
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes/nada/aprobar`, { method: 'POST', headers })).status, 404);
+
+    // Ahora sí lo puede sincronizar la app (por ejemplo al convertirlo).
+    const sync = await fetch(`${base}/api/predespachos/sync`, {
+      method: 'POST',
+      headers: jh,
+      body: JSON.stringify({ id, nombre: 'Para Aprobar', es_baul: false, convertido: true, origen: 'interno' }),
+    });
+    assert.equal(sync.status, 200);
+    const tras = (await aprobados('?estado=convertidos')).items.find((i) => i.id === id);
+    assert.equal(tras?.es_baul, false);
+    assert.equal(tras?.origen, 'publico'); // el origen no cambia
+  });
+
+  it('bandeja: aprobar como registro aparte o fusionado en otro pre-despacho', async () => {
+    const { getPool } = await import('../src/db');
+    await getPool().query('TRUNCATE public_intentos');
+    await getPool().query("DELETE FROM predespachos WHERE origen = 'publico'");
+    await pedidoPublico({ nombre: 'Clon Aparte' }, '203.0.113.11');
+    await pedidoPublico({ nombre: 'Se Fusiona' }, '203.0.113.12');
+    const ids = Object.fromEntries((await pend()).items.map((i) => [i.nombre, String(i.id)]));
+
+    const aparte = await fetch(`${base}/api/pedidos-pendientes/${ids['Clon Aparte']}/aprobar`, {
+      method: 'POST',
+      headers: jh,
+      body: JSON.stringify({ independiente: true }),
+    });
+    assert.equal(aparte.status, 200);
+    assert.equal(((await aparte.json()) as { predespacho: { independiente: boolean } }).predespacho.independiente, true);
+
+    // Fusionar en un pre-despacho que no existe → 400 y el pedido sigue por aprobar.
+    const mala = await fetch(`${base}/api/pedidos-pendientes/${ids['Se Fusiona']}/aprobar`, {
+      method: 'POST',
+      headers: jh,
+      body: JSON.stringify({ fusionado_en: 'inexistente' }),
+    });
+    assert.equal(mala.status, 400);
+    assert.equal((await pend()).total, 1);
+
+    const f = await fetch(`${base}/api/pedidos-pendientes/${ids['Se Fusiona']}/aprobar`, {
+      method: 'POST',
+      headers: jh,
+      body: JSON.stringify({ fusionado_en: ids['Clon Aparte'] }),
+    });
+    assert.equal(f.status, 200);
+    // No queda como pre-despacho aparte: se entrega como borrado lógico.
+    assert.equal((await aprobados('?estado=todos&limit=200')).items.some((i) => i.id === ids['Se Fusiona']), false);
+    const conBorrados = (await aprobados('?incluir_eliminados=1&limit=200')).items.find((i) => i.id === ids['Se Fusiona']);
+    assert.equal(conBorrados?.eliminado, true);
+    assert.equal(conBorrados?.fusionado_en, ids['Clon Aparte']);
+  });
+
+  it('bandeja: rechazar con motivo lo saca de Pre-despachos y queda registrado', async () => {
+    const { getPool } = await import('../src/db');
+    await getPool().query('TRUNCATE public_intentos');
+    await getPool().query("DELETE FROM predespachos WHERE origen = 'publico'");
+    await pedidoPublico({ nombre: 'Para Rechazar' });
+    const id = String((await pend()).items[0]?.id);
+
+    const r = await fetch(`${base}/api/pedidos-pendientes/${id}/rechazar`, {
+      method: 'POST',
+      headers: jh,
+      body: JSON.stringify({ motivo: 'Pago no recibido' }),
+    });
+    assert.equal(r.status, 200);
+    const fila = ((await r.json()) as { pedido: Record<string, unknown> }).pedido;
+    assert.equal(fila.estatus_aprobacion, 'rechazado');
+    assert.equal(fila.motivo_rechazo, 'Pago no recibido');
+    assert.ok(fila.rechazado_at);
+
+    assert.equal((await pend()).total, 0);
+    assert.equal((await pend('?estado=rechazados')).total, 1);
+    assert.equal((await pend('?estado=todos')).total, 1);
+    assert.equal((await aprobados('?incluir_eliminados=1&limit=200')).items.some((i) => i.id === id), false);
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes/${id}/aprobar`, { method: 'POST', headers })).status, 409);
+    // Rechazar sin motivo también vale.
+    await pedidoPublico({ nombre: 'Sin Motivo' }, '203.0.113.99');
+    const id2 = String((await pend()).items[0]?.id);
+    assert.equal((await fetch(`${base}/api/pedidos-pendientes/${id2}/rechazar`, { method: 'POST', headers })).status, 200);
+  });
+
+  it('formulario público: valida campos, archivo y honeypot', async () => {
+    const { getPool } = await import('../src/db');
+    await getPool().query('TRUNCATE public_intentos');
+    const h = { 'Content-Type': 'application/json' };
+    const post = (b: object) =>
+      fetch(`${base}/api/public/pre-despachos`, { method: 'POST', headers: h, body: JSON.stringify(b) });
+    assert.equal((await post({ nombre: 'An', telefono: '04125656980', pedido: 'x' })).status, 400);
+    assert.equal((await post({ nombre: 'Ana Perez', telefono: '12', pedido: 'x' })).status, 400);
+    assert.equal((await post({ nombre: 'Ana Perez', telefono: '04125656980', pedido: '' })).status, 400);
+    assert.equal(
+      (await post({ nombre: 'Ana Perez', telefono: '04125656980', pedido: 'x', metodo_entrega: 'dron' })).status,
+      400,
+    );
+    // Archivo que dice ser imagen pero no lo es.
+    const fd = new FormData();
+    fd.set('data', JSON.stringify({ nombre: 'Ana Perez', telefono: '04125656980', pedido: 'x' }));
+    fd.set('comprobante', new Blob(['<?php echo 1; ?>'], { type: 'image/png' }), 'x.png');
+    assert.equal((await fetch(`${base}/api/public/pre-despachos`, { method: 'POST', body: fd })).status, 400);
+    // Tipo no permitido.
+    const fd2 = new FormData();
+    fd2.set('data', JSON.stringify({ nombre: 'Ana Perez', telefono: '04125656980', pedido: 'x' }));
+    fd2.set('comprobante', new Blob(['hola'], { type: 'text/html' }), 'x.html');
+    assert.equal((await fetch(`${base}/api/public/pre-despachos`, { method: 'POST', body: fd2 })).status, 400);
+    // Demasiado grande.
+    const fd3 = new FormData();
+    fd3.set('data', JSON.stringify({ nombre: 'Ana Perez', telefono: '04125656980', pedido: 'x' }));
+    fd3.set('comprobante', new Blob([Buffer.alloc(5 * 1024 * 1024, 1)], { type: 'image/jpeg' }), 'x.jpg');
+    assert.equal((await fetch(`${base}/api/public/pre-despachos`, { method: 'POST', body: fd3 })).status, 400);
+
+    // Honeypot: responde bien pero no guarda.
+    const antes = ((await (await fetch(`${base}/api/predespachos?limit=200`, { headers })).json()) as { total: number }).total;
+    const trampa = await post({ nombre: 'Bot Spam', telefono: '04125656980', pedido: 'x', website: 'http://spam' });
+    assert.equal(trampa.status, 201);
+    const despues = ((await (await fetch(`${base}/api/predespachos?limit=200`, { headers })).json()) as { total: number }).total;
+    assert.equal(despues, antes);
+  });
+
+  it('formulario público: limita los envíos seguidos por IP y deja pasar otra IP', async () => {
+    const { getPool } = await import('../src/db');
+    await getPool().query('TRUNCATE public_intentos');
+    const post = (ip: string) =>
+      fetch(`${base}/api/public/pre-despachos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip },
+        body: JSON.stringify({ nombre: 'Cliente Prueba', telefono: '04125656980', pedido: '1 carro' }),
+      });
+    for (let i = 0; i < 5; i++) assert.equal((await post('203.0.113.7')).status, 201);
+    const bloqueado = await post('203.0.113.7');
+    assert.equal(bloqueado.status, 429);
+    assert.ok(bloqueado.headers.get('retry-after'));
+    assert.equal((await post('198.51.100.9')).status, 201);
+    await getPool().query('TRUNCATE public_intentos');
+  });
+
+  it('formulario público: CORS abierto solo para POST y sin cabeceras de sesión', async () => {
+    const r = await fetch(`${base}/api/public/pre-despachos`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://otro.example', 'Access-Control-Request-Method': 'POST' },
+    });
+    assert.equal(r.headers.get('access-control-allow-origin'), '*');
+    assert.match(r.headers.get('access-control-allow-methods') ?? '', /POST/);
+    assert.doesNotMatch(r.headers.get('access-control-allow-headers') ?? '', /Authorization/i);
   });
 
   it('login: JWT, /me, rutas protegidas, token manipulado, inactivo y API_TOKEN estático', async () => {

@@ -9,12 +9,21 @@ import { enviosRouter } from './routes/envios';
 import { filesRouter } from './routes/files';
 import { healthRouter } from './routes/health';
 import { incidentesRouter } from './routes/incidentes';
+import { pedidosRouter } from './routes/pedidos';
 import { predespachosRouter } from './routes/predespachos';
+import { publicRouter } from './routes/public';
 
 /** Construye la app Express (la usan `server.ts` y la función serverless de Vercel). */
 export function createApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use(express.json({ limit: '2mb' }));
+  // Formulario público de clientes: sin sesión, CORS abierto solo para POST (sin credenciales).
+  app.use(
+    '/api/public',
+    cors({ origin: '*', methods: ['POST', 'OPTIONS'], allowedHeaders: ['Content-Type'], maxAge: 86400 }),
+    publicRouter,
+  );
   // CORS (Flutter Web): `CORS_ORIGIN` = "*" o lista separada por comas.
   const origen = getConfig().corsOrigin;
   app.use(
@@ -25,14 +34,13 @@ export function createApp(): express.Express {
       maxAge: 86400,
     }),
   );
-  app.use(express.json({ limit: '2mb' }));
 
   // Raíz pública: evita errores al abrir la URL base en el navegador.
   app.get('/', (_req, res) => {
     res.json({ ok: true, service: 'despachos-backup', health: '/api/health' });
   });
 
-  // Sin autenticación: /api/health y POST /api/auth/login (me y logout la exigen).
+  // Sin autenticación: /api/health, POST /api/auth/login (me y logout la exigen) y /api/public/*.
   app.use('/api', healthRouter);
   app.use('/api/auth', authRouter);
 
@@ -40,6 +48,7 @@ export function createApp(): express.Express {
   app.use('/api/envios', enviosRouter);
   app.use('/api/incidentes', incidentesRouter);
   app.use('/api/predespachos', predespachosRouter);
+  app.use('/api/pedidos-pendientes', pedidosRouter);
   app.use('/api/config', configRouter);
   app.use('/api/files', filesRouter);
 
@@ -56,7 +65,7 @@ export function createApp(): express.Express {
     if (e.type === 'entity.parse.failed') {
       return void res.status(400).json({ error: 'validacion', message: 'JSON inválido' });
     }
-    if (e.message === 'Solo se aceptan imágenes JPEG, PNG o WebP') {
+    if (e.message === 'Solo se aceptan imágenes JPEG, PNG o WebP' || e.message === 'El comprobante debe ser una imagen (JPG, PNG, WebP) o un PDF') {
       return void res.status(400).json({ error: 'archivo', message: e.message });
     }
     console.error(err);

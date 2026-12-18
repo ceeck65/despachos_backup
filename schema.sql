@@ -100,3 +100,32 @@ ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS observaciones TEXT NOT NULL DE
 -- Pre-despachos creados a propósito como registro aparte (botón «Crear como nuevo» del aviso de
 -- duplicado): la app no los fusiona con otro parecido al sincronizar.
 ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS independiente BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Formulario público de clientes (POST /api/public/pre-despachos): entrega, pago, Baúl y origen.
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS metodo_entrega TEXT NOT NULL DEFAULT '';
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS es_baul BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS medio_pago TEXT NOT NULL DEFAULT '';
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS monto_cancelar TEXT NOT NULL DEFAULT '';
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS referencia_pago TEXT NOT NULL DEFAULT '';
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS comprobante_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS origen TEXT NOT NULL DEFAULT 'interno';
+
+-- Límite de envíos del formulario público: huella (hash) de la IP y fecha de cada intento.
+-- Vive en la base y no en memoria porque en Vercel cada instancia serverless es efímera.
+CREATE TABLE IF NOT EXISTS public_intentos (
+  ip_hash    TEXT        NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS public_intentos_idx ON public_intentos (ip_hash, created_at DESC);
+
+-- Bandeja «Pedidos por aprobar»: los pedidos del formulario público entran como `por_aprobar` y
+-- solo al aprobarse pasan a Pre-despachos (GET /api/predespachos únicamente entrega `aprobado`).
+-- Los registros anteriores y los internos quedan `aprobado`.
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS estatus_aprobacion TEXT NOT NULL DEFAULT 'aprobado';
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS aprobado_at TIMESTAMPTZ;
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS aprobado_por TEXT NOT NULL DEFAULT '';
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS fusionado_en TEXT NOT NULL DEFAULT '';
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS rechazado_at TIMESTAMPTZ;
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS rechazado_por TEXT NOT NULL DEFAULT '';
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS motivo_rechazo TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS predespachos_aprobacion_idx ON predespachos (estatus_aprobacion, created_at DESC);

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { limiteFecha } from '../fechas';
 import { query } from '../db';
 import { getStorage } from '../storage/storage';
 import { EnvioRow } from '../types';
@@ -109,15 +110,6 @@ enviosRouter.post('/sync', upload.single('foto'), async (req, res, next) => {
 
 /** Escapa % y _ para búsquedas ILIKE literales. */
 const likeLiteral = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
-
-/** `YYYY-MM-DD` => límites del día en UTC; con hora/offset se respeta tal cual. */
-function limiteFecha(v: string, fin: boolean): Date | null {
-  const soloDia = /^\d{4}-\d{2}-\d{2}$/.test(v);
-  const d = new Date(soloDia ? `${v}T00:00:00Z` : v);
-  if (Number.isNaN(d.getTime())) return null;
-  if (soloDia && fin) d.setUTCDate(d.getUTCDate() + 1); // exclusivo: día siguiente 00:00Z
-  return d;
-}
 
 /**
  * GET /api/envios?q=&agencia=&estado=activos|archivados|todos&desde=&hasta=&orden=asc|desc&limit=&offset=

@@ -6,6 +6,14 @@
     {
       "source": "/api/:path*",
       "destination": "/api?__p=:path*"
+    },
+    {
+      "source": "/guia",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/pedido",
+      "destination": "/index.html"
     }
   ],
   "functions": {
