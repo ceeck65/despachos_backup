@@ -3,6 +3,7 @@ import cors from 'cors';
 import multer from 'multer';
 import { requireAuth } from './auth';
 import { getConfig } from './config';
+import { authRouter } from './routes/auth';
 import { configRouter } from './routes/config';
 import { enviosRouter } from './routes/envios';
 import { filesRouter } from './routes/files';
@@ -31,8 +32,9 @@ export function createApp(): express.Express {
     res.json({ ok: true, service: 'despachos-backup', health: '/api/health' });
   });
 
-  // Único endpoint sin autenticación.
+  // Sin autenticación: /api/health y POST /api/auth/login (me y logout la exigen).
   app.use('/api', healthRouter);
+  app.use('/api/auth', authRouter);
 
   app.use('/api', requireAuth);
   app.use('/api/envios', enviosRouter);

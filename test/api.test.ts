@@ -11,6 +11,8 @@ const TOKEN = 'token-de-prueba';
 const storageDir = mkdtempSync(join(tmpdir(), 'despachos-test-'));
 
 process.env.API_TOKEN = TOKEN;
+process.env.JWT_SECRET = 'secreto-de-pruebas-con-mas-de-32-caracteres';
+process.env.JWT_EXPIRES_IN = '30d';
 process.env.DATABASE_URL = dbUrl || '';
 process.env.STORAGE_DRIVER = 'local';
 process.env.LOCAL_STORAGE_DIR = storageDir;
@@ -52,7 +54,7 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
   before(async () => {
     const { getPool, closePool } = await import('../src/db');
     await getPool().query(readFileSync(join(__dirname, '..', 'schema.sql'), 'utf8'));
-    await getPool().query('TRUNCATE envios, incidentes, configuracion, predespachos');
+    await getPool().query('TRUNCATE envios, incidentes, configuracion, predespachos, usuarios RESTART IDENTITY');
     const { createApp } = await import('../src/app');
     const server = createApp().listen(0);
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -221,6 +223,79 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
     // Enviar vacío sí las borra.
     await sync({ ...base0, observaciones: '' });
     assert.equal((await leer())?.observaciones, '');
+  });
+
+  it('login: JWT, /me, rutas protegidas, token manipulado, inactivo y API_TOKEN estático', async () => {
+    const { guardarUsuario } = await import('../src/usuarios');
+    const { getPool } = await import('../src/db');
+    const { firmarJwt } = await import('../src/jwt');
+    await guardarUsuario('  Ana.Perez ', 'clave-segura-1', 'Ana Pérez', 'admin');
+    const j = { 'Content-Type': 'application/json' };
+    const login = (username: unknown, password: unknown) =>
+      fetch(`${base}/api/auth/login`, { method: 'POST', headers: j, body: JSON.stringify({ username, password }) });
+
+    // Login correcto (el usuario no distingue mayúsculas).
+    const ok = await login('ANA.perez', 'clave-segura-1');
+    assert.equal(ok.status, 200);
+    const sesion = (await ok.json()) as { token: string; expires_in: number; user: { id: number; username: string; nombre: string; rol: string; password_hash?: string } };
+    assert.equal(sesion.user.username, 'ana.perez');
+    assert.equal(sesion.user.rol, 'admin');
+    assert.equal(sesion.user.password_hash, undefined);
+    assert.equal(sesion.expires_in, 30 * 86400);
+    assert.equal(sesion.token.split('.').length, 3);
+
+    // Credenciales malas: mismo mensaje para usuario inexistente y contraseña errónea.
+    const m1 = await login('ana.perez', 'otra-clave');
+    const m2 = await login('no.existe', 'clave-segura-1');
+    assert.equal(m1.status, 401);
+    assert.equal(m2.status, 401);
+    assert.deepEqual(await m1.json(), await m2.json());
+    assert.equal((await login('', '')).status, 400);
+    assert.equal((await login(123, 'x')).status, 400);
+
+    // /me y rutas protegidas con el JWT.
+    const bearer = { Authorization: `Bearer ${sesion.token}` };
+    const me = await fetch(`${base}/api/auth/me`, { headers: bearer });
+    assert.equal(me.status, 200);
+    assert.equal(((await me.json()) as { user: { nombre: string } }).user.nombre, 'Ana Pérez');
+    assert.equal((await fetch(`${base}/api/predespachos`, { headers: bearer })).status, 200);
+    assert.equal((await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: bearer })).status, 200);
+    assert.equal((await fetch(`${base}/api/auth/me`)).status, 401);
+    assert.equal((await fetch(`${base}/api/predespachos`)).status, 401);
+
+    // Token manipulado, firmado con otro secreto, expirado o con alg=none.
+    const [h, c, s] = sesion.token.split('.') as [string, string, string];
+    const alterado = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(c, 'base64url').toString()), rol: 'admin', sub: '999' })).toString('base64url');
+    const sinFirma = `${Buffer.from('{"alg":"none","typ":"JWT"}').toString('base64url')}.${c}.`;
+    const ajeno = firmarJwt({ sub: String(sesion.user.id), username: 'ana.perez', rol: 'admin' }, 'otro-secreto-distinto-de-32-caracteres!!', 3600);
+    const vencido = firmarJwt({ sub: String(sesion.user.id), username: 'ana.perez', rol: 'admin' }, process.env.JWT_SECRET!, 60, 1_000_000);
+    for (const t of [`${h}.${alterado}.${s}`, sinFirma, ajeno, vencido, 'a.b.c']) {
+      assert.equal((await fetch(`${base}/api/auth/me`, { headers: { Authorization: `Bearer ${t}` } })).status, 401, t);
+    }
+
+    // Usuario desactivado: pierde el acceso aunque el token no haya vencido; y no puede iniciar sesión.
+    await getPool().query("UPDATE usuarios SET activo = FALSE WHERE username = 'ana.perez'");
+    assert.equal((await fetch(`${base}/api/auth/me`, { headers: bearer })).status, 401);
+    assert.equal((await login('ana.perez', 'clave-segura-1')).status, 401);
+    await guardarUsuario('ana.perez', 'clave-nueva-123', 'Ana Pérez', 'operador'); // reactiva y cambia la contraseña
+    assert.equal((await login('ana.perez', 'clave-segura-1')).status, 401);
+    const de = (await (await login('ana.perez', 'clave-nueva-123')).json()) as { user: { rol: string } };
+    assert.equal(de.user.rol, 'operador');
+
+    // El API_TOKEN estático sigue funcionando (compatibilidad) pero no tiene usuario.
+    assert.equal((await fetch(`${base}/api/predespachos`, { headers })).status, 200);
+    assert.equal((await fetch(`${base}/api/auth/me`, { headers })).status, 401);
+  });
+
+  it('login: bloquea tras demasiados intentos fallidos', async () => {
+    const { guardarUsuario } = await import('../src/usuarios');
+    await guardarUsuario('luis', 'clave-segura-1', 'Luis');
+    const intento = (password: string) =>
+      fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'luis', password }) });
+    for (let i = 0; i < 8; i++) assert.equal((await intento('mala')).status, 401);
+    const bloqueo = await intento('clave-segura-1'); // aun con la contraseña buena
+    assert.equal(bloqueo.status, 429);
+    assert.ok(Number(bloqueo.headers.get('retry-after')) > 0);
   });
 
   it('configuración: GET vacío, PUT y GET', async () => {

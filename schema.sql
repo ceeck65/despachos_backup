@@ -74,6 +74,17 @@ CREATE TABLE IF NOT EXISTS predespachos (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Usuarios del login (se crean con `npm run create-user`; no hay registro público).
+CREATE TABLE IF NOT EXISTS usuarios (
+  id            SERIAL PRIMARY KEY,
+  username      TEXT        NOT NULL UNIQUE CHECK (username = lower(username)),
+  nombre        TEXT        NOT NULL DEFAULT '',
+  password_hash TEXT        NOT NULL,
+  rol           TEXT        NOT NULL DEFAULT 'operador' CHECK (rol IN ('admin', 'operador')),
+  activo        BOOLEAN     NOT NULL DEFAULT TRUE,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS predespachos_created_idx ON predespachos (created_at DESC);
 
 -- Observaciones libres del pre-despacho (bases creadas antes de esta columna).

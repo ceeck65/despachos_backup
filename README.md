@@ -5,11 +5,13 @@ Guarda envíos, incidentes, fotos y configuración. La app sigue siendo *offline
 
 ## Endpoints
 
-Todos exigen `Authorization: Bearer <API_TOKEN>` excepto `GET /api/health`.
+Todos exigen `Authorization: Bearer <token>` excepto `GET /api/health` y `POST /api/auth/login`. El token es el **JWT** de una sesión (login) o, por compatibilidad con instalaciones anteriores, el `API_TOKEN` estático.
 
 | Método y ruta | Descripción |
 | --- | --- |
 | `GET /api/health` | Estado del servicio (sin token). Con `?db=1` comprueba Postgres (`503` si falla). |
+| `POST /api/auth/login` | Público. Cuerpo `{ username, password }` → `{ token, expires_in, user: { id, username, nombre, rol } }`. `401` si las credenciales son incorrectas (mismo mensaje para usuario inexistente, contraseña errónea o usuario inactivo); `429` tras 8 intentos fallidos en 15 min. |
+| `GET /api/auth/me` · `POST /api/auth/logout` | Con JWT: devuelve el usuario de la sesión / confirma el cierre (el token es sin estado: la app lo descarta). |
 | `POST /api/envios/sync` | `multipart/form-data`: `data` (JSON) + `foto` (opcional). También acepta JSON puro. Mismo `id` → upsert. Otro `id` con la misma `(agencia, tracking)` → `409` con el registro existente. |
 | `GET /api/envios` | Filtros: `q`, `agencia`, `estado` (`activos`\|`archivados`\|`todos`), `desde`, `hasta`, `orden` (`asc`\|`desc`), `limit` (máx. 200), `offset`. Responde `{ total, limit, offset, items }`. |
 | `POST /api/incidentes/sync` | `multipart/form-data`: `data` (JSON) + `fotos` (0 a 10). Con fotos nuevas reemplaza las anteriores. Devuelve `fotos_urls`. |
@@ -51,6 +53,20 @@ Respuesta `409` (tracking duplicado en la misma agencia):
 
 Copia `.env.example` a `.env` y completa. Obligatorias: `API_TOKEN`, `DATABASE_URL`.
 Para las fotos elige `STORAGE_DRIVER=local` (servidor propio) o `s3` (Vercel).
+
+## Usuarios y login
+
+No hay registro público: los usuarios se crean en Postgres con un script (crea la tabla `usuarios` si falta). Las contraseñas se guardan con `scrypt` + sal; la sesión es un JWT HS256 firmado con `JWT_SECRET`. Un usuario desactivado (`activo = false`) pierde el acceso aunque su token no haya vencido.
+
+```bash
+# DATABASE_URL apuntando a Neon (en .env o exportada)
+npm run create-user -- ana.perez 'una-clave-larga' "Ana Pérez"            # operador
+npm run create-user -- maria 'otra-clave-larga' "María López" --rol=admin  # administrador
+```
+
+Repetir el comando con el mismo usuario cambia su contraseña, nombre y rol (y lo reactiva). Para desactivar: `UPDATE usuarios SET activo = FALSE WHERE username = 'ana.perez';`.
+
+Variables: `JWT_SECRET` (obligatoria para el login; 32+ caracteres aleatorios) y `JWT_EXPIRES_IN` (`30d` por defecto; `12h`, `45m` o segundos). Cambiar `JWT_SECRET` cierra todas las sesiones. `API_TOKEN` puede mantenerse mientras haya apps antiguas.
 
 ## Despliegue en servidor propio
 

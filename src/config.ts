@@ -1,10 +1,14 @@
 import 'dotenv/config';
+import { parseDuracion } from './jwt';
 
 export type StorageDriver = 'local' | 's3';
 
 export interface AppConfig {
   port: number;
   apiToken: string;
+  jwtSecret: string;
+  /** Duración de la sesión en segundos (JWT_EXPIRES_IN, por defecto 30d). */
+  jwtExpiresInSeg: number;
   publicBaseUrl: string;
   corsOrigin: string;
   databaseUrl: string;
@@ -44,6 +48,8 @@ export function getConfig(): AppConfig {
   cached = {
     port: Number(e.PORT || 3000),
     apiToken: e.API_TOKEN || '',
+    jwtSecret: e.JWT_SECRET || '',
+    jwtExpiresInSeg: parseDuracion(e.JWT_EXPIRES_IN || '30d'),
     publicBaseUrl: trimSlash(
       e.PUBLIC_BASE_URL ||
         (e.VERCEL_PROJECT_PRODUCTION_URL || e.VERCEL_URL
