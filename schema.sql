@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS configuracion (
 
 -- Plantilla de la Guía de Envío en blanco (bases creadas antes de esta columna).
 ALTER TABLE configuracion ADD COLUMN IF NOT EXISTS plantilla_guia TEXT;
+ALTER TABLE configuracion ADD COLUMN IF NOT EXISTS url_formulario TEXT;
+ALTER TABLE configuracion ADD COLUMN IF NOT EXISTS plantilla_formulario TEXT;
 
 -- Pre-despachos: formulario que llena el cliente antes de despachar.
 CREATE TABLE IF NOT EXISTS predespachos (

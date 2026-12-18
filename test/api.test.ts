@@ -331,6 +331,25 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
     assert.equal((await pend()).items.find((i) => i.id === it0.id)?.nombre, 'Maira Guillén');
   });
 
+  it('formulario público: devuelve el nombre del negocio sin sesión', async () => {
+    const { getPool } = await import('../src/db');
+    await getPool().query("DELETE FROM configuracion WHERE clave = 'default'");
+    const vacio = await fetch(`${base}/api/public/negocio`);
+    assert.equal(vacio.status, 200);
+    assert.deepEqual(await vacio.json(), { negocio: '' });
+    await fetch(`${base}/api/config`, {
+      method: 'PUT',
+      headers: jh,
+      body: JSON.stringify({ negocio: '  Bazar Maxi Núñez  ' }),
+    });
+    const r = await fetch(`${base}/api/public/negocio`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { negocio: 'Bazar Maxi Núñez' });
+    // No expone el resto de la configuración.
+    assert.deepEqual(Object.keys((await (await fetch(`${base}/api/public/negocio`)).json()) as object), ['negocio']);
+    await getPool().query("DELETE FROM configuracion WHERE clave = 'default'");
+  });
+
   it('bandeja: exige sesión y filtra por texto, método, baúl y fechas', async () => {
     const { getPool } = await import('../src/db');
     await getPool().query('TRUNCATE public_intentos');
@@ -647,6 +666,17 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
     assert.equal(got.negocio, 'Mi Tienda');
     assert.equal(got.datos_pago, 'Banco X');
     assert.equal(got.plantilla_guia, 'Guía de Envío✅\nNombre: ');
+    // Enlace y mensaje del formulario público: se guardan, y una app antigua (que no los envía) no los borra.
+    const conForm = await fetch(`${base}/api/config`, { method: 'PUT', headers: jh, body: JSON.stringify({ ...body, url_formulario: ' https://mi.tienda/guia ', plantilla_formulario: 'Llena: {enlace}' }) });
+    assert.equal(conForm.status, 200);
+    const g2 = (await (await fetch(`${base}/api/config`, { headers })).json()) as Record<string, unknown>;
+    assert.equal(g2.url_formulario, 'https://mi.tienda/guia');
+    assert.equal(g2.plantilla_formulario, 'Llena: {enlace}');
+    await fetch(`${base}/api/config`, { method: 'PUT', headers: jh, body: JSON.stringify(body) });
+    const g3 = (await (await fetch(`${base}/api/config`, { headers })).json()) as Record<string, unknown>;
+    assert.equal(g3.url_formulario, 'https://mi.tienda/guia');
+    const malaUrl = await fetch(`${base}/api/config`, { method: 'PUT', headers: jh, body: JSON.stringify({ ...body, url_formulario: 'javascript:alert(1)' }) });
+    assert.equal(malaUrl.status, 400);
     assert.deepEqual(got.contactos_copia, body.contactos_copia);
     const mala = await fetch(`${base}/api/config/sync`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ contactos_copia: 'no' }) });
     assert.equal(mala.status, 400);

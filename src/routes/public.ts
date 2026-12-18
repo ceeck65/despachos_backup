@@ -50,6 +50,20 @@ function huellaIp(ip: string): string {
  * POST /api/public/pre-despachos (sin sesión): multipart con `data` (JSON) y `comprobante`
  * opcional, o JSON. Crea un pedido `por_aprobar` con origen `publico`.
  */
+/** GET /api/public/negocio: solo el nombre del negocio, para el encabezado del formulario. */
+publicRouter.get('/negocio', async (_req, res, next) => {
+  try {
+    const r = await query<{ negocio: string | null }>(
+      'SELECT negocio FROM configuracion WHERE clave = $1',
+      ['default'],
+    );
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json({ negocio: (r.rows[0]?.negocio ?? '').trim() });
+  } catch (err) {
+    next(err);
+  }
+});
+
 publicRouter.post('/pre-despachos', subida.single('comprobante'), async (req, res, next) => {
   try {
     const data = extractData(req.body);

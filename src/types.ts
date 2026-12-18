@@ -42,6 +42,8 @@ export interface ConfigRow {
   plantilla_despacho: string | null;
   plantilla_incidente: string | null;
   plantilla_guia: string | null;
+  url_formulario: string | null;
+  plantilla_formulario: string | null;
   datos_pago: string | null;
   contactos_copia: Contacto[];
   updated_at: Date;

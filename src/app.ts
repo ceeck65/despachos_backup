@@ -18,10 +18,10 @@ export function createApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '2mb' }));
-  // Formulario público de clientes: sin sesión, CORS abierto solo para POST (sin credenciales).
+  // Formulario público de clientes: sin sesión, CORS abierto solo para GET/POST (sin credenciales).
   app.use(
     '/api/public',
-    cors({ origin: '*', methods: ['POST', 'OPTIONS'], allowedHeaders: ['Content-Type'], maxAge: 86400 }),
+    cors({ origin: '*', methods: ['GET', 'POST', 'OPTIONS'], allowedHeaders: ['Content-Type'], maxAge: 86400 }),
     publicRouter,
   );
   // CORS (Flutter Web): `CORS_ORIGIN` = "*" o lista separada por comas.

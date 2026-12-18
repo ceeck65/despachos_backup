@@ -212,6 +212,8 @@ export interface ConfigInput {
   plantilla_despacho: string | null;
   plantilla_incidente: string | null;
   plantilla_guia: string | null;
+  url_formulario: string | null;
+  plantilla_formulario: string | null;
   datos_pago: string | null;
   contactos_copia: Contacto[];
 }
@@ -232,6 +234,10 @@ export function parseConfig(o: Obj): Result<ConfigInput> {
       telefono: str(c, 'telefono', 50).trim(),
     });
   }
+  const url = opt('url_formulario', 500);
+  if (url !== null && url.trim() !== '' && !/^https?:\/\/\S+$/i.test(url.trim())) {
+    return { ok: false, error: 'url_formulario debe ser un enlace http(s) válido' };
+  }
   return {
     ok: true,
     value: {
@@ -239,6 +245,8 @@ export function parseConfig(o: Obj): Result<ConfigInput> {
       plantilla_despacho: opt('plantilla_despacho', 8000),
       plantilla_incidente: opt('plantilla_incidente', 8000),
       plantilla_guia: opt('plantilla_guia', 8000),
+      url_formulario: url === null ? null : url.trim(),
+      plantilla_formulario: opt('plantilla_formulario', 8000),
       datos_pago: opt('datos_pago', 2000),
       contactos_copia: contactos,
     },
