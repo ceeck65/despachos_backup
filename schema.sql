@@ -87,5 +87,12 @@ CREATE TABLE IF NOT EXISTS usuarios (
 
 CREATE INDEX IF NOT EXISTS predespachos_created_idx ON predespachos (created_at DESC);
 
+-- Duplicados de pre-despachos: NO hay índice UNIQUE sobre (nombre, cedula, agencia).
+-- La app compara con una clave normalizada (minúsculas, sin tildes ni puntuación; cédula
+-- como prefijo + dígitos; estatus pendiente/convertido) que SQL no replica fielmente, y los
+-- registros históricos pueden tener cedula o agencia vacías (`sin_cedula` / `sin_agencia`):
+-- un índice único las rechazaría o mezclaría personas distintas. Ante dos ids con la misma
+-- clave, la app conserva el más antiguo y marca el otro `eliminado = TRUE` (sync normal);
+-- `updated_at` lo fija el servidor en cada upsert de POST /api/predespachos/sync.
 -- Observaciones libres del pre-despacho (bases creadas antes de esta columna).
 ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS observaciones TEXT NOT NULL DEFAULT '';
