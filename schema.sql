@@ -75,3 +75,6 @@ CREATE TABLE IF NOT EXISTS predespachos (
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS predespachos_created_idx ON predespachos (created_at DESC);
+
+-- Observaciones libres del pre-despacho (bases creadas antes de esta columna).
+ALTER TABLE predespachos ADD COLUMN IF NOT EXISTS observaciones TEXT NOT NULL DEFAULT '';

@@ -58,6 +58,7 @@ export interface PreDespachoRow {
   direccion: string;
   pedido: string;
   texto_original: string;
+  observaciones: string;
   convertido: boolean;
   envio_id: string | null;
   eliminado: boolean;

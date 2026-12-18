@@ -202,6 +202,27 @@ describe('API de respaldo', { skip: !dbUrl }, () => {
     assert.equal(mala.status, 400);
   });
 
+  it('pre-despachos: observaciones se guardan, se editan y una app antigua no las pisa', async () => {
+    const h = { ...headers, 'Content-Type': 'application/json' };
+    const sync = (b: object) => fetch(`${base}/api/predespachos/sync`, { method: 'POST', headers: h, body: JSON.stringify(b) });
+    const leer = async () => {
+      const r = (await (await fetch(`${base}/api/predespachos?estado=pendientes`, { headers })).json()) as { items: { id: string; observaciones: string }[] };
+      return r.items.find((i) => i.id === 'obs1');
+    };
+    const base0 = { id: 'obs1', nombre: 'Ana', pedido: '1 patín' };
+    assert.equal((await sync(base0)).status, 200);
+    assert.equal((await leer())?.observaciones, '');
+    await sync({ ...base0, observaciones: '  Falta comprar "Patines"\nNo hay tallas ' });
+    assert.equal((await leer())?.observaciones, 'Falta comprar "Patines"\nNo hay tallas');
+    // App antigua: no envía el campo → se conserva.
+    await sync({ ...base0, nombre: 'Ana María' });
+    const tras = await leer();
+    assert.equal(tras?.observaciones, 'Falta comprar "Patines"\nNo hay tallas');
+    // Enviar vacío sí las borra.
+    await sync({ ...base0, observaciones: '' });
+    assert.equal((await leer())?.observaciones, '');
+  });
+
   it('configuración: GET vacío, PUT y GET', async () => {
     const vacio = (await (await fetch(`${base}/api/config`, { headers })).json()) as { negocio: string | null; contactos_copia: unknown[] };
     assert.equal(vacio.negocio, null);

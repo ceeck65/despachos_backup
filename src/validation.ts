@@ -147,6 +147,8 @@ export interface PreDespachoInput {
   direccion: string;
   pedido: string;
   texto_original: string;
+  /** `null` = la app no envió el campo (app antigua): se conserva el guardado. */
+  observaciones: string | null;
   convertido: boolean;
   envio_id: string | null;
   eliminado: boolean;
@@ -177,6 +179,7 @@ export function parsePreDespacho(o: Obj): Result<PreDespachoInput> {
       direccion: str(o, 'direccion', 1000).trim(),
       pedido: str(o, 'pedido', 2000).trim(),
       texto_original: str(o, 'texto_original', 8000),
+      observaciones: o.observaciones === undefined || o.observaciones === null ? null : String(o.observaciones).slice(0, 2000).trim(),
       convertido: bool(o, 'convertido'),
       envio_id: envioId || null,
       eliminado: bool(o, 'eliminado'),
